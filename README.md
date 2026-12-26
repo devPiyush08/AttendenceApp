@@ -1,20 +1,41 @@
 <div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
+
+# Attendance
+
+**A calm, distraction-free attendance tracker for college students.**
+
+Built with a warm dotted-paper & pastel-editorial aesthetic to log classes in one tap and stay ahead of your target percentage.
+
 </div>
 
-# Run and deploy your AI Studio app
+---
 
-This contains everything you need to run your app locally.
+## Features
 
-View your app in AI Studio: https://ai.studio/apps/43e80057-3224-4211-8735-54bda5bf119e
+- **One-Tap Daily Logging** — Mark classes as `Present`, `Absent`, or `Cancelled` directly from the day view or calendar timeline.
+- **Target Tracking** — Instant percentage breakdown and status indicators (`SAFE` / at-risk) across every subject.
+- **Calendar & Day Editor** — Manage weekly timetables, extra classes, labs, and holidays without clutter.
+- **Real-Time Cloud Sync** — Sign in with Google to keep your subjects and attendance history synced across devices.
+- **Clean Split-Screen Auth** — Minimal dotted-paper sign-in experience with dark mode support.
 
-## Run Locally
+## Tech Stack
 
-**Prerequisites:**  Node.js
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4
+- **Routing & UI:** React Router, Lucide Icons, Motion, Recharts
+- **Auth & Database:** Firebase Authentication & Cloud Firestore
+- **Hosting:** Vercel
 
+## Platforms
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+- **Web App:** Live on Vercel *(link coming soon)*
+- **Android APK:** Coming soon
+
+## Privacy & Access
+
+Each account's attendance data is strictly scoped to its authenticated Google user via Firestore security rules. Backend configuration and environment credentials are kept private and are not included in this repository.
+
+---
+
+<div align="center">
+  Made by <a href="https://github.com/devPiyush08">Piyush Patel</a>
+</div>

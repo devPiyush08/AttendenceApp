@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+.aistudio/
+firebase-applet-config.json
+.env
+.env.*
+!.env.example

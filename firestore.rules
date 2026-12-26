@@ -1,0 +1,264 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidSlot(slot) {
+      return slot is map
+        && slot.keys().hasAll(['day', 'startTime', 'endTime'])
+        && slot.keys().hasOnly(['day', 'startTime', 'endTime', 'room'])
+        && slot.day is number && slot.day >= 0 && slot.day <= 6
+        && slot.startTime is string && slot.startTime.size() > 0 && slot.startTime.size() <= 10
+        && slot.endTime is string && slot.endTime.size() > 0 && slot.endTime.size() <= 10
+        && (!('room' in slot) || (slot.room is string && slot.room.size() <= 40));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly([
+          'email', 'fullName', 'institute', 'branch',
+          'defaultTarget', 'theme', 'offlineMode', 'dailyReminder',
+          'reminderTime', 'reminderSetupDone',
+          'chimeEnabled', 'activeSemId', 'lastSyncedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string && data.email.size() <= 256
+        && data.createdAt is timestamp
+        && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 100))
+        && (!('institute' in data) || (data.institute is string && data.institute.size() <= 120))
+        && (!('branch' in data) || (data.branch is string && data.branch.size() <= 100))
+        && (!('defaultTarget' in data) || (data.defaultTarget is number && data.defaultTarget >= 0 && data.defaultTarget <= 100))
+        && (!('theme' in data) || data.theme in ['dark', 'light'])
+        && (!('offlineMode' in data) || data.offlineMode is bool)
+        && (!('dailyReminder' in data) || data.dailyReminder is bool)
+        && (!('reminderTime' in data) || (data.reminderTime is string && data.reminderTime.size() <= 10))
+        && (!('reminderSetupDone' in data) || data.reminderSetupDone is bool)
+        && (!('chimeEnabled' in data) || data.chimeEnabled is bool)
+        && (!('activeSemId' in data) || (data.activeSemId is string && data.activeSemId.size() <= 128))
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 60))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidSemester(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'status', 'deletedAt', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.status in ['active', 'archived', 'bin']
+        && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 50))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'totalClasses', 'presentCount', 'targetPercentage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'semId', 'name', 'code', 'baseA', 'baseT',
+          'totalClasses', 'presentCount', 'excusedCount', 'targetPercentage',
+          'schedule', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && (!('semId' in data) || (data.semId is string && data.semId.size() <= 128))
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && (!('code' in data) || (data.code is string && data.code.size() <= 20))
+        && (!('baseA' in data) || (data.baseA is number && data.baseA >= 0))
+        && (!('baseT' in data) || (data.baseT is number && data.baseT >= 0))
+        && data.totalClasses is number && data.totalClasses >= 0
+        && data.presentCount is number && data.presentCount >= 0 && data.presentCount <= data.totalClasses
+        && (!('excusedCount' in data) || (data.excusedCount is number && data.excusedCount >= 0))
+        && data.targetPercentage is number && data.targetPercentage >= 0 && data.targetPercentage <= 100
+        && (!('schedule' in data) || (data.schedule is list && data.schedule.size() <= 14 && (data.schedule.size() == 0 || isValidSlot(data.schedule[0]))))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'date', 'day', 'timeSlot', 'type', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'semId', 'subjectId', 'date', 'day', 'timeSlot', 'endTime', 'room', 'type', 'status', 'notify', 'note', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && (!('semId' in data) || (data.semId is string && data.semId.size() <= 128))
+        && data.subjectId is string && data.subjectId.size() <= 128 && isValidId(data.subjectId)
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 20
+        && data.day is number && data.day >= 0 && data.day <= 6
+        && data.timeSlot is string && data.timeSlot.size() > 0 && data.timeSlot.size() <= 10
+        && (!('endTime' in data) || (data.endTime is string && data.endTime.size() <= 10))
+        && (!('room' in data) || (data.room is string && data.room.size() <= 40))
+        && data.type in ['regular', 'extra']
+        && data.status in ['P', 'A', 'C', 'U']
+        && (!('notify' in data) || data.notify is bool)
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalItem(data) {
+      return data.keys().hasAll(['ownerId', 'day', 'timeSlot', 'kind', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'semId', 'day', 'date', 'timeSlot', 'kind', 'title', 'subtitle', 'done', 'completedDates', 'skippedDates', 'notify', 'isTemplate', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && (!('semId' in data) || (data.semId is string && data.semId.size() <= 128))
+        && data.day is number && data.day >= 0 && data.day <= 6
+        && (!('date' in data) || (data.date is string && data.date.size() <= 20))
+        && data.timeSlot is string && data.timeSlot.size() > 0 && data.timeSlot.size() <= 10
+        && data.kind in ['lab', 'task', 'holiday']
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 120
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200))
+        && (!('done' in data) || data.done is bool)
+        && (!('completedDates' in data) || (data.completedDates is list && data.completedDates.size() <= 400 && (data.completedDates.size() == 0 || (data.completedDates[0] is string && data.completedDates[0].size() <= 20))))
+        && (!('skippedDates' in data) || (data.skippedDates is list && data.skippedDates.size() <= 400 && (data.skippedDates.size() == 0 || (data.skippedDates[0] is string && data.skippedDates[0].size() <= 20))))
+        && (!('notify' in data) || data.notify is bool)
+        && (!('isTemplate' in data) || data.isTemplate is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistory(data) {
+      return data.keys().hasAll(['ownerId', 'date', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'status', 'note', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 50
+        && data.status in ['present', 'absent', 'excused', 'cancelled']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'institute', 'branch', 'defaultTarget', 'theme',
+          'offlineMode', 'dailyReminder', 'reminderTime', 'reminderSetupDone',
+          'chimeEnabled', 'activeSemId', 'lastSyncedAt', 'updatedAt'
+        ]);
+
+      match /semesters/{semId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(semId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(semId)
+          && isValidSemester(incoming())
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(semId)
+          && isValidSemester(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'deletedAt', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(semId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /subjects/{subjectId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(subjectId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId)
+          && isValidSubject(incoming())
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId)
+          && isValidSubject(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'name', 'code', 'baseA', 'baseT', 'targetPercentage', 'schedule', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['totalClasses', 'presentCount', 'excusedCount', 'updatedAt'])
+          );
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId)
+          && existing().ownerId == request.auth.uid;
+
+        match /history/{historyId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(subjectId) && isValidId(historyId)
+            && existing().ownerId == request.auth.uid;
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId) && isValidId(historyId)
+            && isValidHistory(incoming())
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/subjects/$(subjectId))
+            && get(/databases/$(database)/documents/users/$(userId)/subjects/$(subjectId)).data.ownerId == request.auth.uid;
+          allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId) && isValidId(historyId)
+            && isValidHistory(incoming())
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'status', 'note']);
+          allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId) && isValidId(historyId)
+            && existing().ownerId == request.auth.uid;
+        }
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(sessionId)
+          && isValidSession(incoming())
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(sessionId)
+          && isValidSession(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'subjectId', 'date', 'day', 'timeSlot', 'endTime', 'room', 'type', 'status', 'notify', 'note', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /calItems/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidCalItem(incoming())
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidCalItem(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'day', 'date', 'timeSlot', 'kind', 'title', 'subtitle', 'done', 'completedDates', 'skippedDates', 'notify', 'isTemplate', 'updatedAt']);
+        allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

@@ -1,0 +1,1847 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Attendance Manager — Doodle Sketchbook</title>
+  <!-- Editorial Fonts: Great Vibes (Calligraphy), Fraunces (Display), DM Sans (UI) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Great+Vibes&display=swap" rel="stylesheet" />
+
+  <style>
+    /* =====================================================================
+       1. THEME TOKENS — Doodle Sketchbook Light & Twilight Pine-Charcoal Dark
+       ===================================================================== */
+    :root, [data-mode="light"] {
+      --paper: #F7F3EB;
+      --dot: #D6CEBC;
+      --surface: #FCFAF4;
+      --surface-2: #EFE8D9;
+      --ink: #2B2A24;
+      --muted: #6E695C;
+      --border: #2B2A24;
+      --border-soft: #DCD3C2;
+      --shadow: 3px 3px 0 #2B2A24;
+      --shadow-sm: 2px 2px 0 #2B2A24;
+      --frame-shadow: 6px 6px 0 #2B2A24;
+
+      --sage: #6F9574;
+      --sage-d: #3F6A4A;
+      --sage-bg: #E5EFE7;
+      --terra: #C8644B;
+      --terra-bg: #F8E3DC;
+      --honey: #D9A43B;
+      --honey-bg: #FBF0D3;
+      --slate: #7D786C;
+      --slate-bg: #ECE8DF;
+      --track: #E8E0D1;
+      --bar-bg: rgba(252, 250, 244, 0.92);
+    }
+
+    [data-mode="dark"] {
+      --paper: #181C1A;
+      --dot: #2B332F;
+      --surface: #222825;
+      --surface-2: #2C3430;
+      --ink: #EDE7DC;
+      --muted: #A1A79E;
+      --border: #EDE7DC;
+      --border-soft: #3B443F;
+      --shadow: 3px 3px 0 #0D100F;
+      --shadow-sm: 2px 2px 0 #0D100F;
+      --frame-shadow: 6px 6px 0 #0D100F;
+
+      --sage: #84B08B;
+      --sage-d: #9BC7A1;
+      --sage-bg: rgba(132, 176, 139, 0.22);
+      --terra: #DF826B;
+      --terra-bg: rgba(223, 130, 107, 0.22);
+      --honey: #E6B756;
+      --honey-bg: rgba(230, 183, 86, 0.22);
+      --slate: #A3A096;
+      --slate-bg: rgba(163, 160, 150, 0.16);
+      --track: #323A36;
+      --bar-bg: rgba(24, 28, 26, 0.92);
+    }
+
+    /* =====================================================================
+       2. GLOBAL & DOT-GRID PAPER BACKGROUND
+       ===================================================================== */
+    * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--paper);
+      background-image: radial-gradient(var(--dot) 1.25px, transparent 1.25px);
+      background-size: 18px 18px;
+      color: var(--ink);
+      min-height: 100vh;
+      padding-bottom: 48px;
+      transition: background-color 0.25s ease, color 0.25s ease;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .serif { font-family: 'Fraunces', Georgia, serif; font-weight: 600; }
+    .cursive { font-family: 'Great Vibes', cursive; font-weight: 400; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .up { color: var(--sage-d); }
+    .dn { color: var(--terra); }
+    .warn { color: var(--honey); }
+
+    /* =====================================================================
+       3. TOP SWITCHER BAR (Both / Desktop Web / Mobile + Dark Mode)
+       ===================================================================== */
+    .top-bar {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: var(--bar-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 2px solid var(--border);
+      padding: 10px 18px;
+    }
+    .top-inner {
+      max-width: 1380px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand-row { display: flex; align-items: center; gap: 10px; }
+    .brand-wordmark { font-family: 'Great Vibes', cursive; font-size: 30px; line-height: 1; color: var(--ink); }
+    .badge-chip {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--sage-bg);
+      color: var(--sage-d);
+      border: 1.5px solid var(--border);
+    }
+    .ctrl-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .seg-pills {
+      display: flex;
+      gap: 4px;
+      background: var(--surface-2);
+      padding: 3px;
+      border-radius: 999px;
+      border: 1.5px solid var(--border);
+    }
+    .pill-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: 600 12px 'DM Sans', sans-serif;
+      padding: 5px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pill-btn.on { background: var(--ink); color: var(--surface); }
+    .mode-btn {
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font: 700 12px 'DM Sans', sans-serif;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .mode-btn:active { transform: translate(1px, 1px); box-shadow: none; }
+
+    /* =====================================================================
+       4. SIDE-BY-SIDE STAGE (Desktop Web + Mobile App)
+       ===================================================================== */
+    .stage {
+      max-width: 1380px;
+      margin: 20px auto 0;
+      padding: 0 18px;
+      display: flex;
+      gap: 26px;
+      align-items: flex-start;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .d-wrap { flex: 1 1 760px; min-width: 0; max-width: 960px; }
+    .m-wrap { flex: 0 0 390px; width: 100%; max-width: 390px; }
+    .stage.only-desktop .m-wrap { display: none; }
+    .stage.only-mobile .d-wrap { display: none; }
+
+    .frame-cap {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .app-frame {
+      position: relative;
+      background-color: var(--paper);
+      background-image: radial-gradient(var(--dot) 1.2px, transparent 1.2px);
+      background-size: 18px 18px;
+      border: 2px solid var(--border);
+      box-shadow: var(--frame-shadow);
+      overflow: hidden;
+    }
+    .app-frame.d { width: 100%; height: 760px; border-radius: 20px; display: flex; }
+    .app-frame.m {
+      width: 100%;
+      height: 760px;
+      border-radius: 36px;
+      border: 7px solid var(--ink);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Desktop Left Rail */
+    .rail {
+      width: 78px;
+      background: var(--surface);
+      border-right: 2px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px 0;
+      gap: 6px;
+      flex: none;
+      z-index: 5;
+    }
+    .logo-box {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--sage);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 12px;
+    }
+    .rail-btn {
+      width: 60px;
+      padding: 8px 0 6px;
+      border: 1.5px solid transparent;
+      background: transparent;
+      border-radius: 13px;
+      color: var(--muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font: 700 10px 'DM Sans', sans-serif;
+    }
+    .rail-btn svg { width: 20px; height: 20px; }
+    .rail-btn.on {
+      background: var(--sage-bg);
+      color: var(--sage-d);
+      border-color: var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    .sync-rail {
+      margin: 10px 0 6px;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      background: var(--honey);
+      color: #2B2A24;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .sync-rail svg, .sync-mob svg { width: 21px; height: 21px; }
+    .spin svg { animation: spin360 0.85s linear infinite; }
+    @keyframes spin360 { to { transform: rotate(360deg); } }
+
+    /* Main Column & Header */
+    .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px 10px;
+      position: relative;
+      flex: none;
+    }
+    .m .hdr { padding: 12px 14px 8px; }
+    .hdr h2 { font-family: 'Fraunces', serif; font-size: 22px; line-height: 1.1; }
+    .m .hdr h2 { font-size: 19px; }
+    .hdr-greeting { font-family: 'Great Vibes', cursive; font-size: 29px; font-weight: 400; line-height: 1.05; }
+    .hdr small { color: var(--muted); font-size: 11.5px; display: block; margin-top: 2px; }
+    .hdr-right { display: flex; align-items: center; gap: 8px; }
+
+    .mascot-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px 3px 5px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      position: relative;
+    }
+    .icon-btn svg { width: 17px; height: 17px; }
+    .icon-btn .dot {
+      position: absolute;
+      top: 6px;
+      right: 7px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--terra);
+      border: 1px solid var(--surface);
+    }
+    .avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--honey-bg);
+      color: #2B2A24;
+      font: 700 13px 'Fraunces', serif;
+      display: grid;
+      place-items: center;
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+    }
+
+    .scroll-body { flex: 1; overflow-y: auto; padding: 10px 20px 28px; }
+    .m .scroll-body { padding: 8px 14px 22px; }
+    .scroll-body::-webkit-scrollbar { width: 0; height: 0; }
+
+    /* =====================================================================
+       5. DOODLE SKETCHBOOK CARDS & CORNER-TILTED DOODLE STICKER TAGS
+       ===================================================================== */
+    .card {
+      position: relative;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .m .card { padding: 14px; }
+
+    /* Corner-Tilted Doodle Sticker Tag (NO full card background tint!) */
+    .sticker {
+      position: absolute;
+      top: -10px;
+      right: 12px;
+      z-index: 4;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 7px;
+      border: 1.8px solid var(--border);
+      box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.22);
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      transform: rotate(3.5deg);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .sticker.st-P { background: var(--sage-bg); color: var(--sage-d); border-color: var(--sage-d); transform: rotate(2.8deg); }
+    .sticker.st-A { background: var(--terra-bg); color: var(--terra); border-color: var(--terra); transform: rotate(-3deg); }
+    .sticker.st-C { background: var(--slate-bg); color: var(--slate); border-color: var(--slate); border-style: dashed; transform: rotate(2deg); }
+    .sticker.st-U { background: var(--honey-bg); color: #8A5E11; border-color: var(--honey); transform: rotate(-2.4deg); }
+    [data-mode="dark"] .sticker.st-U { color: var(--honey); }
+
+    .corner-doodle { position: absolute; pointer-events: none; opacity: 0.45; }
+
+    .stack { display: flex; flex-direction: column; gap: 15px; }
+    .grid-2 { display: grid; grid-template-columns: 1.05fr 1fr; gap: 15px; }
+    .m .grid-2 { grid-template-columns: 1fr; }
+
+    .eyebrow {
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      gap: 8px;
+    }
+    .sec-head h3 { font-family: 'Fraunces', serif; font-size: 16.5px; font-weight: 600; }
+    .sec-head span { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+
+    /* Rings */
+    .ring-wrap { display: flex; align-items: center; gap: 16px; }
+    .rg { position: relative; display: grid; place-items: center; flex: none; }
+    .rg .center { position: absolute; text-align: center; }
+    .rg .center b { font-family: 'Fraunces', serif; font-weight: 600; display: block; line-height: 1; }
+    .rg .center span { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+    .arc { transition: stroke-dashoffset 0.45s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease; }
+
+    /* Subject Breakdown Bars */
+    .bar-row {
+      display: grid;
+      grid-template-columns: 106px 1fr 44px;
+      gap: 10px;
+      align-items: center;
+      padding: 7px 0;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .m .bar-row { grid-template-columns: 88px 1fr 40px; font-size: 12.5px; }
+    .bar-track {
+      height: 11px;
+      background: var(--track);
+      border-radius: 999px;
+      border: 1px solid var(--border-soft);
+      position: relative;
+    }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width 0.45s ease; }
+    .bar-tick {
+      position: absolute;
+      left: 75%;
+      top: -4px;
+      bottom: -4px;
+      width: 2px;
+      background: var(--ink);
+      border-radius: 2px;
+    }
+
+    /* Dashboard Today's Classes Box */
+    .today-row {
+      display: grid;
+      grid-template-columns: 1fr auto auto auto;
+      gap: 6px 10px;
+      align-items: center;
+      padding: 10px 0;
+      border-top: 1px dashed var(--border-soft);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .today-row:first-of-type { border-top: 0; padding-top: 2px; }
+    .opt-box { text-align: center; min-width: 44px; }
+    .opt-box small { display: block; font-size: 9.5px; color: var(--muted); }
+    .opt-box b { font-family: 'Fraunces', serif; font-size: 14.5px; }
+
+    .mini-tag {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1.5px solid;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .mini-P { background: var(--sage-bg); color: var(--sage-d); border-color: var(--sage-d); }
+    .mini-A { background: var(--terra-bg); color: var(--terra); border-color: var(--terra); }
+    .mini-C { background: var(--slate-bg); color: var(--slate); border-color: var(--slate); border-style: dashed; }
+    .mini-U { background: var(--honey-bg); color: #8A5E11; border-color: var(--honey); }
+    [data-mode="dark"] .mini-U { color: var(--honey); }
+
+    /* Clean Binary 10-Week Heatmap (Marked vs. Not Marked) */
+    .hm-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; }
+    .hm-cell {
+      aspect-ratio: 1;
+      border-radius: 5px;
+      border: 1.5px solid var(--border-soft);
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: transform 0.14s ease;
+    }
+    .hm-cell.marked { background: var(--sage); border-color: var(--border); }
+    .hm-cell:hover { transform: scale(1.16); z-index: 2; }
+    .hm-legend {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .hm-swatch {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      border: 1.5px solid var(--border-soft);
+      vertical-align: -2px;
+      margin-right: 4px;
+    }
+    .hm-swatch.on { background: var(--sage); border-color: var(--border); }
+
+    /* Day Strip */
+    .day-strip { display: flex; gap: 6px; margin-bottom: 16px; }
+    .day-pill {
+      flex: 1;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
+      border-radius: 12px;
+      padding: 7px 0;
+      cursor: pointer;
+      font: 700 10.5px 'DM Sans', sans-serif;
+      color: var(--muted);
+      text-align: center;
+    }
+    .day-pill b { display: block; font-family: 'Fraunces', serif; font-size: 15px; color: var(--ink); margin-top: 1px; }
+    .day-pill.on { background: var(--ink); color: var(--surface-2); }
+    .day-pill.on b { color: var(--surface); }
+
+    /* Subject Cards Grid & Inline Time Slot Pills */
+    .sub-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 14px; }
+    .m .sub-grid { grid-template-columns: 1fr; }
+    .sub-card { cursor: pointer; display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+
+    .slot-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .slot-pill {
+      border: 1.5px solid var(--border-soft);
+      background: var(--surface-2);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font: 700 11px 'DM Sans', sans-serif;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .slot-pill.selected {
+      border-color: var(--border);
+      background: var(--ink);
+      color: var(--surface);
+      box-shadow: var(--shadow-sm);
+    }
+    .slot-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
+    /* 3-Status Quick Log Buttons: P / A / C */
+    .pac-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+    .log-btn {
+      height: 38px;
+      border-radius: 10px;
+      border: 1.8px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      font: 700 12.5px 'DM Sans', sans-serif;
+      cursor: pointer;
+      transition: transform 0.1s ease;
+    }
+    .log-btn:active { transform: translate(1.5px, 1.5px); box-shadow: none; }
+    .log-p { background: var(--sage-bg); color: var(--sage-d); }
+    .log-a { background: var(--terra-bg); color: var(--terra); }
+    .log-c { background: var(--slate-bg); color: var(--slate); }
+    .log-btn.active { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+    /* Detail View & Dual-Slider What-If Calculator */
+    .back-btn {
+      border: 0;
+      background: transparent;
+      color: var(--sage-d);
+      font: 700 13px 'DM Sans', sans-serif;
+      cursor: pointer;
+      padding: 2px 0 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .sim-slider { width: 100%; accent-color: var(--sage-d); margin: 4px 0 10px; }
+    .sim-verdict {
+      background: var(--surface-2);
+      border: 1.5px dashed var(--border);
+      border-radius: 12px;
+      padding: 11px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .hist-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 0;
+      border-top: 1px dashed var(--border-soft);
+      font-size: 12.5px;
+    }
+    .hist-row:first-of-type { border-top: 0; }
+
+    /* Calendar Day/Date Editor */
+    .seg-bar {
+      display: flex;
+      background: var(--surface-2);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 3px;
+      margin-bottom: 12px;
+    }
+    .seg-bar button {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      padding: 8px;
+      border-radius: 9px;
+      font: 700 12.5px 'DM Sans', sans-serif;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .seg-bar button.on {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1.5px solid var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    .tl { position: relative; padding-left: 22px; }
+    .tl::before {
+      content: "";
+      position: absolute;
+      left: 5px;
+      top: 10px;
+      bottom: 10px;
+      width: 2px;
+      background: var(--border-soft);
+    }
+    .tl-item {
+      position: relative;
+      display: grid;
+      grid-template-columns: 50px 1fr;
+      gap: 8px;
+      padding: 10px 0;
+    }
+    .tl-item::before {
+      content: "";
+      position: absolute;
+      left: -21px;
+      top: 20px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--dot-c);
+      border: 2px solid var(--border);
+    }
+    .tl-time { font-size: 12px; font-weight: 700; color: var(--muted); padding-top: 10px; }
+    .tl-box {
+      position: relative;
+      background: var(--surface);
+      border: 1.8px solid var(--border);
+      border-left: 4px solid var(--dot-c);
+      box-shadow: var(--shadow-sm);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .tl-chk {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      border: 1.8px solid var(--border);
+      display: inline-grid;
+      place-items: center;
+      margin-right: 6px;
+      vertical-align: -3px;
+      background: transparent;
+      color: #fff;
+      font-size: 11px;
+      cursor: pointer;
+      padding: 0;
+    }
+    .tl-chk.on { background: var(--sage-d); border-color: var(--sage-d); }
+    .dashed-btn {
+      flex: 1;
+      border: 1.8px dashed var(--border);
+      background: var(--surface-2);
+      color: var(--ink);
+      border-radius: 11px;
+      padding: 10px;
+      font: 700 12.5px 'DM Sans', sans-serif;
+      cursor: pointer;
+    }
+
+    /* =====================================================================
+       6. NEW GOOGLE-STYLE HIERARCHICAL PROFILE SETTINGS MENU
+       ===================================================================== */
+    .prof-hero {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 16px;
+    }
+    .menu-row {
+      width: 100%;
+      border: 0;
+      border-top: 1px dashed var(--border-soft);
+      background: transparent;
+      color: var(--ink);
+      padding: 14px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 0.15s ease;
+    }
+    .menu-row:first-of-type { border-top: 0; padding-top: 4px; }
+    .menu-row:last-of-type { padding-bottom: 4px; }
+    .menu-row:hover { opacity: 0.85; }
+    .menu-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      border: 1.5px solid var(--border);
+      background: var(--surface-2);
+      display: grid;
+      place-items: center;
+      font-size: 16px;
+      flex: none;
+    }
+    .menu-chev { font-size: 18px; color: var(--muted); font-weight: 700; }
+
+    .p-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 0;
+      border-top: 1px dashed var(--border-soft);
+      font-size: 13px;
+    }
+    .p-row:first-of-type { border-top: 0; }
+    .p-row small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+
+    .sm-btn {
+      border: 1.8px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font: 700 12px 'DM Sans', sans-serif;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sm-btn.pr { background: var(--sage); color: #fff; }
+    .sm-btn.dg { color: var(--terra); }
+    .sm-btn:active { transform: translate(1px, 1px); box-shadow: none; }
+
+    .sem-select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 11px;
+      border: 1.8px solid var(--border);
+      background: var(--surface-2);
+      color: var(--ink);
+      font: 700 13px 'DM Sans', sans-serif;
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+    }
+
+    /* 3-Dot Overflow Menu */
+    .more-wrap { position: relative; }
+    .more-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      border: 1.5px solid var(--border-soft);
+      background: var(--surface-2);
+      color: var(--ink);
+      font-size: 18px;
+      font-weight: 800;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .more-btn:hover { border-color: var(--border); }
+    .more-menu {
+      position: absolute;
+      right: 0;
+      top: 38px;
+      width: 196px;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow);
+      border-radius: 12px;
+      padding: 5px;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .more-menu button {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font: 600 12.5px 'DM Sans', sans-serif;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .more-menu button:hover { background: var(--surface-2); }
+    .more-menu button.danger { color: var(--terra); }
+
+    .toggle {
+      width: 42px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--sage);
+      border: 1.8px solid var(--border);
+      position: relative;
+      cursor: pointer;
+      flex: none;
+    }
+    .toggle::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 20px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      border: 1.5px solid var(--border);
+      transition: left 0.2s ease;
+    }
+    .toggle.off { background: var(--surface-2); }
+    .toggle.off::after { left: 2px; }
+
+    /* Mobile Bottom Nav */
+    .mob-nav {
+      flex: none;
+      position: relative;
+      height: 70px;
+      background: var(--surface);
+      border-top: 2px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr 1fr 78px 1fr 1fr;
+      align-items: center;
+      padding-bottom: 4px;
+      z-index: 10;
+    }
+    .mob-tab {
+      border: 0;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font: 700 10px 'DM Sans', sans-serif;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 6px 0;
+    }
+    .mob-tab svg { width: 20px; height: 20px; }
+    .mob-tab.on { color: var(--sage-d); }
+    .sync-mob {
+      position: absolute;
+      left: 50%;
+      top: -22px;
+      transform: translateX(-50%);
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow);
+      background: var(--honey);
+      color: #2B2A24;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .sync-sub {
+      position: absolute;
+      bottom: 4px;
+      left: 50%;
+      transform: translateX(-50%);
+      font: 700 9.5px 'DM Sans', sans-serif;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* Notification Popover */
+    .bell-pop {
+      position: absolute;
+      right: 18px;
+      top: 58px;
+      width: 268px;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      box-shadow: var(--shadow);
+      border-radius: 14px;
+      padding: 12px;
+      z-index: 30;
+    }
+    .m .bell-pop { right: 12px; width: calc(100% - 24px); }
+    .bell-pop h4 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px; }
+    .bell-pop div { padding: 7px 0; border-top: 1px dashed var(--border-soft); font-size: 12.5px; }
+
+    /* Undo Toast */
+    .toast-bar {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translate(-50%, 100px);
+      opacity: 0;
+      pointer-events: none;
+      background: var(--ink);
+      color: var(--surface);
+      border: 2px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      z-index: 90;
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+      white-space: nowrap;
+    }
+    .toast-bar.on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+    .undo-btn {
+      border: 0;
+      background: var(--sage);
+      color: #fff;
+      font: 700 12px 'DM Sans', sans-serif;
+      padding: 5px 11px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    /* Sparkle Burst on Present ('P') */
+    @keyframes sparkleBurst {
+      0% { opacity: 0; transform: translate(0, 0) scale(0.3) rotate(0deg); }
+      35% { opacity: 1; transform: translate(var(--tx), var(--ty)) scale(1.18) rotate(25deg); }
+      100% { opacity: 0; transform: translate(calc(var(--tx) * 1.55), calc(var(--ty) * 1.55)) scale(0.2) rotate(55deg); }
+    }
+    .sparkle {
+      position: fixed;
+      pointer-events: none;
+      z-index: 99;
+      animation: sparkleBurst 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @media (max-width: 900px) {
+      .d-wrap { flex-basis: 100%; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOP SWITCHER BAR -->
+  <header class="top-bar">
+    <div class="top-inner">
+      <div class="brand-row">
+        <span class="brand-wordmark">Attendance</span>
+        <span class="badge-chip">Doodle Sketchbook</span>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="seg-pills" aria-label="Layout view switcher">
+          <button class="pill-btn on" data-view="both" onclick="setView('both')">Both</button>
+          <button class="pill-btn" data-view="desktop" onclick="setView('desktop')">Desktop Web</button>
+          <button class="pill-btn" data-view="mobile" onclick="setView('mobile')">Mobile</button>
+        </div>
+        <button class="mode-btn" id="mode-btn" onclick="toggleMode()">
+          <span id="mode-icon">🌙</span>
+          <span id="mode-label">Twilight Dark</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- DUAL SYNCED STAGE -->
+  <main class="stage" id="stage">
+    <section class="d-wrap">
+      <div class="frame-cap">
+        <span>Desktop Web</span>
+        <span>Live state synced with mobile</span>
+      </div>
+      <div id="D"></div>
+    </section>
+
+    <section class="m-wrap">
+      <div class="frame-cap">
+        <span>Mobile App</span>
+        <span>Tap P / A / C · Corner Sticker Tags</span>
+      </div>
+      <div id="M"></div>
+    </section>
+  </main>
+
+  <!-- INSTANT UNDO TOAST -->
+  <div class="toast-bar" id="toast-bar">
+    <span id="toast-text">Updated</span>
+    <button class="undo-btn" id="toast-undo" onclick="undoLast()" style="display:none;">Undo</button>
+  </div>
+
+  <script>
+    /* =====================================================================
+       1. ICONS & SESSION-BASED SINGLE SOURCE OF TRUTH
+       ===================================================================== */
+    const IC = {
+      dash: '<path d="M4 13h6V4H4zM14 20h6V11h-6zM4 20h6v-4H4zM14 8h6V4h-6z"/>',
+      sub:  '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"/>',
+      cal:  '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+      pro:  '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>',
+      sync: '<path d="M20 11a8 8 0 0 0-14-4L4 9M4 5v4h4M4 13a8 8 0 0 0 14 4l2-2M20 19v-4h-4"/>',
+      bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>'
+    };
+    const ico = (k, w = 1.9) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+
+    const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const DN = [21, 22, 23, 24, 25, 26, 27];
+    const TODAY = 3; // Thu 24 Dec 2026
+
+    const S = {
+      tab: 'dashboard',
+      detailId: null,
+      profileView: null, // null | 'personal' | 'export' | 'sync' | 'semesters'
+      openMoreMenu: null, // null | 'header' | semId
+      day: TODAY,
+      calMode: 'date',
+      calIdx: TODAY,
+      bell: false,
+      pending: 2,
+      syncing: false,
+      syncedAt: 'Today, 08:15 AM',
+      offline: true,
+      dailyReminder: true,
+      hmInfo: 'Tap any square to inspect',
+      simAttend: {},
+      simMiss: {},
+      selectedSlotBySub: {},
+      lastUndo: null,
+
+      // Baseline historical counts (before the live sessions array below)
+      subjects: [
+        { id: 'sig', name: 'Signals & Systems', code: 'EC-201', baseA: 19, baseT: 24 },
+        { id: 'ds',  name: 'Data Structures',   code: 'CS-204', baseA: 18, baseT: 23 },
+        { id: 'ac',  name: 'Analog Circuits',   code: 'EC-203', baseA: 16, baseT: 23 },
+        { id: 'mth', name: 'Mathematics',       code: 'MA-201', baseA: 17, baseT: 20 },
+        { id: 'dbm', name: 'Databases',         code: 'CS-206', baseA: 12, baseT: 18 }
+      ],
+
+      // Unique Session-Based Single Source of Truth (date + subjectId + timeSlot + type)
+      // Status: 'P' (Present), 'A' (Absent), 'C' (Cancelled -> zero effect), null (Pending)
+      sessions: [
+        // Thursday (Today = day 3, 2026-12-24)
+        { id: 's-thu-ds-09',  day: 3, date: '2026-12-24', subjectId: 'ds',  timeSlot: '09:00', type: 'regular', status: 'P', note: 'Trees & heaps' },
+        { id: 's-thu-sig-10', day: 3, date: '2026-12-24', subjectId: 'sig', timeSlot: '10:00', type: 'regular', status: 'P', note: 'Laplace transform' },
+        { id: 's-thu-ac-11',  day: 3, date: '2026-12-24', subjectId: 'ac',  timeSlot: '11:00', type: 'regular', status: 'A', note: '' },
+        { id: 's-thu-ds-17',  day: 3, date: '2026-12-24', subjectId: 'ds',  timeSlot: '17:00', type: 'extra',   status: null, note: 'Extra doubt session' },
+
+        // Mon-Wed & Fri-Sat regular schedule
+        { id: 's-mon-sig-09', day: 0, date: '2026-12-21', subjectId: 'sig', timeSlot: '09:00', type: 'regular', status: 'P', note: '' },
+        { id: 's-mon-ds-10',  day: 0, date: '2026-12-21', subjectId: 'ds',  timeSlot: '10:00', type: 'regular', status: 'A', note: '' },
+        { id: 's-mon-mth-11', day: 0, date: '2026-12-21', subjectId: 'mth', timeSlot: '11:00', type: 'regular', status: 'P', note: '' },
+        { id: 's-tue-ac-09',  day: 1, date: '2026-12-22', subjectId: 'ac',  timeSlot: '09:00', type: 'regular', status: 'P', note: '' },
+        { id: 's-tue-dbm-10', day: 1, date: '2026-12-22', subjectId: 'dbm', timeSlot: '10:00', type: 'regular', status: 'P', note: 'SQL joins' },
+        { id: 's-wed-mth-09', day: 2, date: '2026-12-23', subjectId: 'mth', timeSlot: '09:00', type: 'regular', status: 'P', note: '' },
+        { id: 's-wed-ds-10',  day: 2, date: '2026-12-23', subjectId: 'ds',  timeSlot: '10:00', type: 'regular', status: 'C', note: 'Cancelled by prof' },
+        { id: 's-fri-ac-09',  day: 4, date: '2026-12-25', subjectId: 'ac',  timeSlot: '09:00', type: 'regular', status: null, note: '' },
+        { id: 's-fri-dbm-11', day: 4, date: '2026-12-25', subjectId: 'dbm', timeSlot: '11:00', type: 'regular', status: null, note: '' },
+        { id: 's-sat-mth-10', day: 5, date: '2026-12-26', subjectId: 'mth', timeSlot: '10:00', type: 'regular', status: null, note: '' }
+      ],
+
+      // Separate Labs & Tasks (never affect 75% lecture math)
+      calItems: [
+        { id: 'lab-1', day: 3, t: '14:00', k: 'lab',  n: 'Analog Circuits Lab', x: '8 / 9 attended · 89% (No 75% rule)' },
+        { id: 'tk-1',  day: 3, t: '16:00', k: 'task', n: 'Submit DSP assignment', x: 'Reminder at 15:45', done: false }
+      ],
+
+      // Semesters (Active dropdown + 3-dot overflow menu actions)
+      activeSemId: 'sem-3',
+      sems: [
+        { id: 'sem-3', n: 'Semester 3 · Jul–Dec 2026', st: 'active' },
+        { id: 'sem-2', n: 'Semester 2 · Jan–Jun 2026', st: 'archived' },
+        { id: 'sem-1', n: 'Semester 1 · Jul–Dec 2025', st: 'bin', left: 23 }
+      ]
+    };
+
+    // Binary 10-Week Habit Heatmap (Marked vs. Not Marked)
+    const HEATMAP = Array.from({ length: 70 }, (_, i) => {
+      const daysAgo = 69 - i;
+      const d = new Date(2026, 11, 24 - daysAgo);
+      const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+      const marked = !isWeekend && ((i * 5 + 3) % 7 !== 0);
+      return {
+        label: d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+        marked,
+        count: marked ? ((i % 3) + 1) : 0
+      };
+    });
+
+    /* =====================================================================
+       2. LIVE CALCULATIONS (Strictly 3 Statuses: P / A / C)
+       ===================================================================== */
+    const getSub = id => S.subjects.find(x => x.id === id);
+
+    function subStats(id) {
+      const s = getSub(id);
+      let a = s.baseA, t = s.baseT, cancelled = 0;
+      S.sessions.filter(x => x.subjectId === id).forEach(ses => {
+        if (ses.status === 'P') { a++; t++; }
+        else if (ses.status === 'A') { t++; }
+        else if (ses.status === 'C') { cancelled++; } // ZERO effect on a or t!
+      });
+      return { a, t, cancelled, p: t ? Math.round((a / t) * 1000) / 10 : 0 };
+    }
+
+    function overallStats() {
+      let a = 0, t = 0;
+      S.subjects.forEach(s => {
+        const st = subStats(s.id);
+        a += st.a;
+        t += st.t;
+      });
+      return { a, t, p: t ? Math.round((a / t) * 1000) / 10 : 0 };
+    }
+
+    const f1 = v => (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, '');
+    const canSkip = (a, t) => Math.max(0, Math.floor(a / 0.75 - t + 1e-9));
+    const needMore = (a, t) => Math.max(0, Math.ceil(3 * t - 4 * a - 1e-9));
+    const statusColor = p => p >= 78 ? 'var(--sage)' : p >= 75 ? 'var(--honey)' : 'var(--terra)';
+    const statusTextCol = p => p >= 75 ? 'var(--sage-d)' : 'var(--terra)';
+
+    function plainMath(a, t) {
+      const n = needMore(a, t);
+      if (n > 0) return `<span class="dn">Need ${n} more ${n === 1 ? 'class' : 'classes'}</span>`;
+      const k = canSkip(a, t);
+      if (k === 0) return `<span class="warn">Right at 75% · can’t skip</span>`;
+      return `<span class="up">Can skip ${k} ${k === 1 ? 'class' : 'classes'}</span>`;
+    }
+
+    function stickerHTML(status) {
+      if (status === 'P') return `<span class="sticker st-P">✓ PRESENT</span>`;
+      if (status === 'A') return `<span class="sticker st-A">✗ ABSENT</span>`;
+      if (status === 'C') return `<span class="sticker st-C">⊘ CANCELLED</span>`;
+      return `<span class="sticker st-U">PENDING</span>`;
+    }
+
+    function miniTagHTML(status) {
+      if (status === 'P') return `<span class="mini-tag mini-P">✓ P</span>`;
+      if (status === 'A') return `<span class="mini-tag mini-A">✗ A</span>`;
+      if (status === 'C') return `<span class="mini-tag mini-C">⊘ C</span>`;
+      return `<span class="mini-tag mini-U">Pending</span>`;
+    }
+
+    function ringSVG(p, size, sw, label, subLbl) {
+      const r = (size - sw) / 2, C = 2 * Math.PI * r, c = size / 2;
+      const offset = C * (1 - Math.min(100, Math.max(0, p)) / 100);
+      return `
+        <div class="rg" style="width:${size}px;height:${size}px">
+          <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+            <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="var(--track)" stroke-width="${sw}"/>
+            <circle class="arc" cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${statusColor(p)}"
+                    stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}"
+                    stroke-dashoffset="${offset.toFixed(1)}" transform="rotate(-90 ${c} ${c})"/>
+            <line x1="0" y1="${c}" x2="${sw + 2}" y2="${c}" stroke="var(--ink)" stroke-width="2.6" stroke-linecap="round"/>
+          </svg>
+          <div class="center">
+            <b class="tabular" style="font-size:${size > 110 ? 25 : 15.5}px">${label}</b>
+            ${subLbl ? `<span class="tabular">${subLbl}</span>` : ''}
+          </div>
+        </div>`;
+    }
+
+    function mascotBadge() {
+      const ov = overallStats();
+      const safe = ov.p >= 75;
+      return `
+        <span class="mascot-pill">
+          <svg width="20" height="20" viewBox="0 0 36 36" fill="none">
+            <circle cx="18" cy="18" r="13" fill="${safe ? 'var(--sage-bg)' : 'var(--terra-bg)'}" stroke="var(--border)" stroke-width="2.2"/>
+            ${safe
+              ? `<path d="M12 17q2-3 4 0M20 17q2-3 4 0M14 22q4 3 8 0" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>`
+              : `<circle cx="13" cy="17" r="1.6" fill="var(--ink)"/><circle cx="23" cy="17" r="1.6" fill="var(--ink)"/><path d="M14 24q4-3 8 0" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>`}
+          </svg>
+          ${safe ? 'On track' : 'Catch up'}
+        </span>`;
+    }
+
+    const cornerPlane = `<svg class="corner-doodle" style="right:14px;top:12px" width="34" height="26" viewBox="0 0 40 30" fill="none" stroke="var(--sage-d)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16L36 4L24 26L17 17L3 16Z M17 17L36 4"/></svg>`;
+    const cornerSparkle = `<svg class="corner-doodle" style="right:14px;top:12px" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--honey)" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2l2.3 7.2L22 12l-7.7 2.8L12 22l-2.3-7.2L2 12l7.7-2.8z"/></svg>`;
+
+    /* =====================================================================
+       3. ACTIONS (Session Mark, Undo, What-If, Semesters, Export)
+       ===================================================================== */
+    function spawnSparkles(el) {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const cols = ['#6F9574', '#D9A43B', '#C8644B'];
+      for (let i = 0; i < 6; i++) {
+        const ang = (Math.PI * 2 * i) / 6 + 0.25, d = 24 + (i % 2) * 10;
+        const p = document.createElement('div');
+        p.className = 'sparkle';
+        p.style.left = `${cx - 4}px`;
+        p.style.top = `${cy - 4}px`;
+        p.style.setProperty('--tx', `${Math.cos(ang) * d}px`);
+        p.style.setProperty('--ty', `${Math.sin(ang) * d}px`);
+        p.innerHTML = `<svg width="9" height="9" viewBox="0 0 16 16"><path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="${cols[i % 3]}"/></svg>`;
+        document.body.appendChild(p);
+        setTimeout(() => p.remove(), 650);
+      }
+    }
+
+    function markSession(sessionId, status, ev) {
+      const ses = S.sessions.find(x => x.id === sessionId);
+      if (!ses) return;
+      S.lastUndo = JSON.parse(JSON.stringify({ sessions: S.sessions, pending: S.pending }));
+      ses.status = status;
+      S.pending++;
+      if (status === 'P') spawnSparkles(ev?.currentTarget);
+      const sub = getSub(ses.subjectId);
+      const label = status === 'P' ? 'Present' : status === 'A' ? 'Absent' : 'Cancelled (no effect)';
+      render();
+      showToast(`${sub.name} (${ses.timeSlot}): ${label}`, true);
+    }
+
+    function undoLast() {
+      if (!S.lastUndo) return;
+      S.sessions = S.lastUndo.sessions;
+      S.pending = S.lastUndo.pending;
+      S.lastUndo = null;
+      render();
+      showToast('Last change undone', false);
+    }
+
+    function selectSlot(subId, sessionId) {
+      S.selectedSlotBySub[subId] = sessionId;
+      render();
+    }
+
+    function updateSim(id, which, val) {
+      if (which === 'a') S.simAttend[id] = +val;
+      if (which === 'm') S.simMiss[id] = +val;
+      const st = subStats(id);
+      const goN = S.simAttend[id] ?? 0, msN = S.simMiss[id] ?? 0;
+      const projA = st.a + goN, projT = st.t + goN + msN;
+      const projP = projT ? Math.round((projA / projT) * 1000) / 10 : 0;
+      const delta = projP - st.p;
+      document.querySelectorAll(`[data-sim-a="${id}"]`).forEach(e => e.textContent = goN);
+      document.querySelectorAll(`[data-sim-m="${id}"]`).forEach(e => e.textContent = msN);
+      document.querySelectorAll(`[data-sim-out="${id}"]`).forEach(e => {
+        e.innerHTML = `<div>Projected: <b class="serif tabular ${projP >= 75 ? 'up' : 'dn'}" style="font-size:18px">${f1(projP)}%</b> <span style="color:var(--muted);font-size:12px">(${projA}/${projT})</span></div><span class="tabular" style="font-weight:700;color:${delta >= 0 ? 'var(--sage-d)' : 'var(--terra)'}">${delta >= 0 ? '+' : ''}${f1(delta)}%</span>`;
+      });
+    }
+
+    function addExtraClass() {
+      const id = 'extra-' + Date.now();
+      S.sessions.push({
+        id, day: S.calIdx, date: `2026-12-${DN[S.calIdx]}`,
+        subjectId: 'sig', timeSlot: '17:30', type: 'extra', status: null, note: 'Extra class'
+      });
+      S.pending++;
+      render();
+      showToast('Extra class added & synced to Subjects');
+    }
+
+    function addTask() {
+      S.calItems.push({
+        id: 'tk-' + Date.now(), day: S.calIdx, t: '18:30', k: 'task',
+        n: 'Revise Analog Op-Amps', x: 'Reminder at 18:15', done: false
+      });
+      render();
+      showToast('Task added to Calendar');
+    }
+
+    function switchSemester(id) {
+      S.activeSemId = id;
+      S.openMoreMenu = null;
+      const sem = S.sems.find(x => x.id === id);
+      render();
+      showToast(`Switched to ${sem ? sem.n : 'semester'}`);
+    }
+
+    function addNewSemester() {
+      const nextNum = S.sems.length + 1;
+      const newId = 'sem-' + Date.now();
+      S.sems.forEach(x => { if (x.st === 'active') x.st = 'archived'; });
+      S.sems.unshift({ id: newId, n: `Semester ${nextNum} · Jan–Jun 2027`, st: 'active' });
+      S.activeSemId = newId;
+      S.openMoreMenu = null;
+      render();
+      showToast('New semester created & set active');
+    }
+
+    function semAction(id, nextState) {
+      const sem = S.sems.find(x => x.id === id);
+      if (!sem) return;
+      if (nextState === 'active') {
+        S.sems.forEach(x => { if (x.st === 'active') x.st = 'archived'; });
+        S.activeSemId = id;
+      }
+      sem.st = nextState;
+      if (nextState === 'bin') sem.left = 30;
+      S.openMoreMenu = null;
+      render();
+      showToast(nextState === 'bin' ? 'Moved to Bin (30 days to restore)' : nextState === 'active' ? 'Semester restored as active' : 'Semester archived');
+    }
+
+    function exportCSV() {
+      const rows = [['Code', 'Subject', 'Present', 'Total Counted', 'Percentage', 'Cancelled']];
+      S.subjects.forEach(s => {
+        const st = subStats(s.id);
+        rows.push([s.code, s.name, st.a, st.t, `${f1(st.p)}%`, st.cancelled]);
+      });
+      const csv = rows.map(r => r.map(v => `"${v}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'smart_attendance_export.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('CSV exported successfully!');
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify({ subjects: S.subjects, sessions: S.sessions, sems: S.sems }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'smart_attendance_backup.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('JSON backup downloaded!');
+    }
+
+    function doSync() {
+      if (S.syncing) return;
+      S.syncing = true;
+      render();
+      setTimeout(() => {
+        S.syncing = false;
+        S.pending = 0;
+        S.syncedAt = 'Just now';
+        render();
+        showToast('All synced to your Google account');
+      }, 900);
+    }
+
+    let toastTimer = null;
+    function showToast(msg, withUndo = false) {
+      const bar = document.getElementById('toast-bar');
+      document.getElementById('toast-text').textContent = msg;
+      document.getElementById('toast-undo').style.display = withUndo ? 'inline-block' : 'none';
+      bar.classList.add('on');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => bar.classList.remove('on'), withUndo ? 4200 : 2400);
+    }
+
+    function setView(mode) {
+      const st = document.getElementById('stage');
+      st.classList.toggle('only-desktop', mode === 'desktop');
+      st.classList.toggle('only-mobile', mode === 'mobile');
+      document.querySelectorAll('.pill-btn').forEach(b => b.classList.toggle('on', b.dataset.view === mode));
+    }
+
+    function toggleMode() {
+      const html = document.documentElement;
+      const isDark = html.getAttribute('data-mode') === 'dark';
+      html.setAttribute('data-mode', isDark ? 'light' : 'dark');
+      document.getElementById('mode-icon').textContent = isDark ? '🌙' : '☀️';
+      document.getElementById('mode-label').textContent = isDark ? 'Twilight Dark' : 'Sketchbook Light';
+    }
+
+    function go(tab) {
+      S.tab = tab;
+      S.detailId = null;
+      S.profileView = null;
+      S.openMoreMenu = null;
+      S.bell = false;
+      render();
+    }
+
+    function openDetail(id) { S.tab = 'subjects'; S.detailId = id; S.bell = false; render(); }
+
+    /* =====================================================================
+       4. SCREENS
+       ===================================================================== */
+    function renderDashboard(mode) {
+      const ov = overallStats();
+      const todaySessions = S.sessions.filter(x => x.day === TODAY);
+      const todaySubIds = [...new Set(todaySessions.map(x => x.subjectId))];
+      const otherSubs = S.subjects.filter(s => !todaySubIds.includes(s.id));
+
+      const heroCard = `
+        <div class="card">
+          ${cornerPlane}
+          <div class="eyebrow">Overall · Lectures only</div>
+          <div class="ring-wrap" style="margin-top:10px">
+            ${ringSVG(ov.p, mode === 'm' ? 112 : 132, 12, f1(ov.p) + '%', `${ov.a} / ${ov.t}`)}
+            <div>
+              <div class="serif" style="font-size:${mode === 'm' ? 18 : 21}px;line-height:1.2">
+                ${ov.p >= 75 ? `Above 75% by ${f1(ov.p - 75)} pts` : `Below 75% by ${f1(75 - ov.p)} pts`}
+              </div>
+              <p style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.45">
+                Instant analytics only. Open any subject for the What-If calculator.
+              </p>
+            </div>
+          </div>
+        </div>`;
+
+      // Box 1: Today's Classes (with status & Go/Skip impact)
+      const todayBox = `
+        <div class="card">
+          ${cornerSparkle}
+          <div class="sec-head"><h3>Today’s Classes</h3><span>Thu 24 Dec · ${todaySubIds.length} subjects</span></div>
+          ${todaySubIds.map(id => {
+            const s = getSub(id), st = subStats(id);
+            const slots = todaySessions.filter(x => x.subjectId === id);
+            const primary = slots[slots.length - 1];
+            const goP = (st.a + 1) / (st.t + 1) * 100;
+            const skP = st.a / (st.t + 1) * 100;
+            return `<div class="today-row" onclick="openDetail('${id}')">
+              <div style="min-width:0">
+                <strong style="font-size:13px">${s.name}</strong>
+                <div style="font-size:11px;color:var(--muted)">${slots.length > 1 ? `${slots.length} slots (Reg + Extra)` : slots[0].timeSlot} · ${plainMath(st.a, st.t)}</div>
+              </div>
+              ${miniTagHTML(primary.status)}
+              <div class="opt-box"><small>Go</small><b class="up tabular">${f1(goP)}%</b></div>
+              <div class="opt-box"><small>Skip</small><b class="tabular ${skP >= 75 ? 'up' : 'dn'}">${f1(skP)}%</b></div>
+            </div>`;
+          }).join('')}
+        </div>`;
+
+      // Box 2: Other Subjects (stacked below Today's Classes)
+      const otherBox = `
+        <div class="card">
+          <div class="sec-head"><h3>Other Subjects</h3><span>vs 75% target</span></div>
+          ${otherSubs.map(s => {
+            const st = subStats(s.id);
+            return `<div class="bar-row" onclick="openDetail('${s.id}')">
+              <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.name}</span>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, st.p)}%;background:${statusColor(st.p)}"></div><div class="bar-tick"></div></div>
+              <b class="tabular" style="text-align:right;color:${statusTextCol(st.p)}">${f1(st.p)}%</b>
+            </div>`;
+          }).join('')}
+        </div>`;
+
+      const heatmapCard = `
+        <div class="card">
+          <div class="sec-head"><h3>10-Week Habit</h3><span>Marked vs. Not Marked</span></div>
+          <div class="hm-grid">
+            ${HEATMAP.map(h => {
+              const txt = `${h.label}: ${h.marked ? `Marked (${h.count} class${h.count > 1 ? 'es' : ''})` : 'Not marked'}`;
+              return `<div class="hm-cell ${h.marked ? 'marked' : ''}" title="${txt}" onclick="S.hmInfo='${txt}';render()"></div>`;
+            }).join('')}
+          </div>
+          <div class="hm-legend">
+            <div><span class="hm-swatch on"></span>Marked &nbsp;<span class="hm-swatch"></span>Not Marked</div>
+            <strong style="color:var(--ink)" class="tabular">${S.hmInfo}</strong>
+          </div>
+        </div>`;
+
+      return mode === 'm'
+        ? `<div class="stack">${heroCard}${todayBox}${otherBox}${heatmapCard}</div>`
+        : `<div class="grid-2"><div class="stack">${heroCard}${heatmapCard}</div><div class="stack">${todayBox}${otherBox}</div></div>`;
+    }
+
+    function renderSubjects() {
+      if (S.detailId) return renderDetail();
+      const daySessions = S.sessions.filter(x => x.day === S.day);
+      const subIds = [...new Set(daySessions.map(x => x.subjectId))];
+
+      const strip = `<div class="day-strip">${DAYS.map((d, i) => `<button class="day-pill ${i === S.day ? 'on' : ''}" onclick="S.day=${i};render()">${d}<b>${DN[i]}</b></button>`).join('')}</div>`;
+      if (!subIds.length) {
+        return strip + `<div class="card" style="text-align:center;padding:38px 18px"><div class="serif" style="font-size:20px">No lectures on ${DAYS[S.day]}</div><p style="font-size:12.5px;color:var(--muted);margin-top:4px">Enjoy the quiet day — counts stay safe.</p></div>`;
+      }
+
+      const cards = subIds.map(id => {
+        const s = getSub(id), st = subStats(id);
+        const slots = daySessions.filter(x => x.subjectId === id).sort((a, b) => a.timeSlot.localeCompare(b.timeSlot));
+        const activeId = S.selectedSlotBySub[id] && slots.some(x => x.id === S.selectedSlotBySub[id])
+          ? S.selectedSlotBySub[id]
+          : slots[0].id;
+        const activeSes = slots.find(x => x.id === activeId);
+
+        const slotPills = slots.length > 1
+          ? `<div class="slot-pills" onclick="event.stopPropagation()">
+              ${slots.map(sl => {
+                const dotCol = sl.status === 'P' ? 'var(--sage)' : sl.status === 'A' ? 'var(--terra)' : sl.status === 'C' ? 'var(--slate)' : 'var(--honey)';
+                return `<button class="slot-pill ${sl.id === activeId ? 'selected' : ''}" onclick="selectSlot('${id}','${sl.id}')">
+                  <span class="slot-dot" style="background:${dotCol}"></span>
+                  ${sl.timeSlot} ${sl.type === 'extra' ? 'Extra' : 'Reg'}
+                </button>`;
+              }).join('')}
+            </div>`
+          : `<div style="font-size:11.5px;color:var(--muted);font-weight:600">${activeSes.timeSlot} · ${activeSes.type === 'extra' ? 'Extra Class' : 'Regular Lecture'}</div>`;
+
+        return `
+          <article class="card sub-card" onclick="openDetail('${id}')">
+            ${stickerHTML(activeSes.status)}
+            <div style="display:flex;align-items:center;gap:11px;padding-right:54px">
+              ${ringSVG(st.p, 62, 7, Math.round(st.p) + '%')}
+              <div style="min-width:0">
+                <h4 class="serif" style="font-size:15.5px;line-height:1.2">${s.name}</h4>
+                <div class="tabular" style="font-size:11.5px;color:var(--muted);margin-top:2px">${s.code} · ${st.a} / ${st.t}</div>
+                <div style="font-size:12px;font-weight:700;margin-top:3px">${plainMath(st.a, st.t)}</div>
+              </div>
+            </div>
+            ${slotPills}
+            <div class="pac-row" onclick="event.stopPropagation()">
+              <button class="log-btn log-p ${activeSes.status === 'P' ? 'active' : ''}" onclick="markSession('${activeSes.id}','P',event)">Present</button>
+              <button class="log-btn log-a ${activeSes.status === 'A' ? 'active' : ''}" onclick="markSession('${activeSes.id}','A',event)">Absent</button>
+              <button class="log-btn log-c ${activeSes.status === 'C' ? 'active' : ''}" onclick="markSession('${activeSes.id}','C',event)">Cancelled</button>
+            </div>
+          </article>`;
+      }).join('');
+
+      return strip + `<div class="sub-grid">${cards}</div>`;
+    }
+
+    function renderDetail() {
+      const s = getSub(S.detailId), st = subStats(s.id);
+      const goN = S.simAttend[s.id] ?? 0, msN = S.simMiss[s.id] ?? 0;
+      const projA = st.a + goN, projT = st.t + goN + msN;
+      const projP = projT ? Math.round((projA / projT) * 1000) / 10 : 0;
+      const delta = projP - st.p;
+      const history = S.sessions.filter(x => x.subjectId === s.id).sort((a, b) => b.date.localeCompare(a.date));
+
+      return `
+        <button class="back-btn" onclick="S.detailId=null;render()">← All subjects</button>
+        <div class="stack">
+          <div class="card">
+            <div class="ring-wrap">
+              ${ringSVG(st.p, 114, 12, f1(st.p) + '%', `${st.a} / ${st.t}`)}
+              <div>
+                <h2 class="serif" style="font-size:21px;line-height:1.15">${s.name}</h2>
+                <div style="font-size:13px;font-weight:700;margin-top:4px">${plainMath(st.a, st.t)}</div>
+                <div class="tabular" style="font-size:11.5px;color:var(--muted);margin-top:3px">Cancelled: ${st.cancelled} (no effect on %)</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="sec-head"><h3>What-If Calculator</h3><span>Dual slider</span></div>
+            <label style="font-size:12.5px;font-weight:700;display:flex;justify-content:space-between"><span>Attend next classes</span><span class="up tabular" data-sim-a="${s.id}">${goN}</span></label>
+            <input class="sim-slider" type="range" min="0" max="20" value="${goN}" oninput="updateSim('${s.id}','a',this.value)"/>
+            <label style="font-size:12.5px;font-weight:700;display:flex;justify-content:space-between"><span>Miss next classes</span><span class="dn tabular" data-sim-m="${s.id}">${msN}</span></label>
+            <input class="sim-slider" type="range" min="0" max="20" value="${msN}" oninput="updateSim('${s.id}','m',this.value)"/>
+            <div class="sim-verdict" data-sim-out="${s.id}">
+              <div>Projected: <b class="serif tabular ${projP >= 75 ? 'up' : 'dn'}" style="font-size:18px">${f1(projP)}%</b> <span style="color:var(--muted);font-size:12px">(${projA}/${projT})</span></div>
+              <span class="tabular" style="font-weight:700;color:${delta >= 0 ? 'var(--sage-d)' : 'var(--terra)'}">${delta >= 0 ? '+' : ''}${f1(delta)}%</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="sec-head"><h3>Session History</h3><span>Synced with Calendar</span></div>
+            ${history.map(h => `
+              <div class="hist-row">
+                <div>
+                  <strong class="tabular">${h.date} · ${h.timeSlot}</strong>
+                  <div style="font-size:11px;color:var(--muted)">${h.type === 'extra' ? 'Extra class' : 'Regular'}${h.note ? ` · ${h.note}` : ''}</div>
+                </div>
+                ${miniTagHTML(h.status)}
+              </div>`).join('')}
+          </div>
+        </div>`;
+    }
+
+    function renderCalendar() {
+      const dm = S.calMode === 'day';
+      const kc = { regular: 'var(--sage)', extra: 'var(--terra)', lab: 'var(--honey)', task: 'var(--slate)' };
+      const sesItems = S.sessions.filter(x => x.day === S.calIdx).map(x => ({
+        isSes: true, sesId: x.id, t: x.timeSlot, k: x.type, status: x.status,
+        n: getSub(x.subjectId).name, x: `${x.type === 'extra' ? 'Extra class' : 'Regular lecture'} · counts toward 75%`
+      }));
+      const extraItems = S.calItems.filter(x => x.day === S.calIdx || dm);
+      const all = [...sesItems, ...extraItems].sort((a, b) => a.t.localeCompare(b.t));
+
+      return `
+        <div class="seg-bar">
+          <button class="${dm ? 'on' : ''}" onclick="S.calMode='day';render()">Day Editor</button>
+          <button class="${!dm ? 'on' : ''}" onclick="S.calMode='date';render()">Date Editor</button>
+        </div>
+        <div class="day-strip">${DAYS.map((d, i) => `<button class="day-pill ${i === S.calIdx ? 'on' : ''}" onclick="S.calIdx=${i};render()">${d}<b>${dm ? '•' : DN[i]}</b></button>`).join('')}</div>
+        <div class="card">
+          <div class="sec-head">
+            <h3>${DAYS[S.calIdx]} Timeline</h3>
+            <span>${dm ? 'Weekly template' : `Date · ${DN[S.calIdx]} Dec`}</span>
+          </div>
+          <div class="tl">
+            ${all.length ? all.map(o => `
+              <div class="tl-item" style="--dot-c:${kc[o.k]}">
+                <div class="tl-time tabular">${o.t}</div>
+                <div class="tl-box">
+                  ${o.isSes ? stickerHTML(o.status) : ''}
+                  <strong style="font-size:13.5px;${o.k === 'task' && o.done ? 'text-decoration:line-through;opacity:0.6' : ''}">
+                    ${o.k === 'task' ? `<button class="tl-chk ${o.done ? 'on' : ''}" onclick="const t=S.calItems.find(z=>z.id==='${o.id}');t.done=!t.done;render()">${o.done ? '✓' : ''}</button>` : ''}
+                    ${o.n}
+                  </strong>
+                  <div style="font-size:11.5px;color:var(--muted);margin-top:2px">${o.x}</div>
+                  ${o.isSes ? `
+                    <div style="display:flex;gap:5px;margin-top:8px">
+                      <button class="mini-tag mini-P" style="cursor:pointer" onclick="markSession('${o.sesId}','P',event)">P</button>
+                      <button class="mini-tag mini-A" style="cursor:pointer" onclick="markSession('${o.sesId}','A',event)">A</button>
+                      <button class="mini-tag mini-C" style="cursor:pointer" onclick="markSession('${o.sesId}','C',event)">C</button>
+                    </div>` : ''}
+                </div>
+              </div>`).join('') : `<p style="font-size:12.5px;color:var(--muted);padding:10px 0">Nothing scheduled.</p>`}
+          </div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="dashed-btn" onclick="addExtraClass()">+ Extra class</button>
+            <button class="dashed-btn" onclick="addTask()">+ Task</button>
+          </div>
+        </div>`;
+    }
+
+    /* =====================================================================
+       5. NEW GOOGLE-STYLE HIERARCHICAL PROFILE SETTINGS
+       ===================================================================== */
+    function renderProfile() {
+      const activeSem = S.sems.find(x => x.id === S.activeSemId) || S.sems[0];
+
+      // Sub-view 1: Personal Info
+      if (S.profileView === 'personal') {
+        return `
+          <button class="back-btn" onclick="S.profileView=null;render()">← Back to Profile</button>
+          <div class="card">
+            <div class="prof-hero" style="padding:4px 0 14px">
+              <div class="avatar" style="width:54px;height:54px;font-size:20px">PP</div>
+              <div>
+                <h2 class="serif" style="font-size:20px">Piyush Patel</h2>
+                <div style="font-size:12.5px;color:var(--muted)">ps25805588@gmail.com</div>
+              </div>
+            </div>
+            <div class="p-row"><div>Full Name<small>Piyush Patel</small></div><span class="mini-tag mini-P">Verified</span></div>
+            <div class="p-row"><div>Institute<small>IIITDM Jabalpur</small></div></div>
+            <div class="p-row"><div>Branch<small>B.Tech ECE</small></div></div>
+            <div class="p-row"><div>Google Account<small>ps25805588@gmail.com</small></div><button class="sm-btn dg" onclick="showToast('Signed out (demo)')">Sign out</button></div>
+          </div>`;
+      }
+
+      // Sub-view 2: Export & Backup
+      if (S.profileView === 'export') {
+        return `
+          <button class="back-btn" onclick="S.profileView=null;render()">← Back to Profile</button>
+          <div class="card">
+            <div class="sec-head"><h3>Export &amp; Backup</h3><span>Offline safe</span></div>
+            <div class="p-row"><div>Export CSV<small>Download subjects &amp; attendance % as .csv</small></div><button class="sm-btn pr" onclick="exportCSV()">↓ CSV</button></div>
+            <div class="p-row"><div>Download JSON Backup<small>Full session log &amp; semesters snapshot</small></div><button class="sm-btn" onclick="exportJSON()">↓ JSON</button></div>
+            <div class="p-row"><div>Restore Backup<small>Load a previously exported JSON file</small></div><button class="sm-btn" onclick="showToast('Restore dialog (demo)')">Restore</button></div>
+          </div>`;
+      }
+
+      // Sub-view 3: Sync & Reminders
+      if (S.profileView === 'sync') {
+        return `
+          <button class="back-btn" onclick="S.profileView=null;render()">← Back to Profile</button>
+          <div class="card">
+            <div class="sec-head"><h3>Sync &amp; Reminders</h3></div>
+            <div style="display:flex;gap:10px;margin-bottom:8px">
+              <div style="flex:1;background:var(--surface-2);border:1.5px solid var(--border-soft);border-radius:12px;padding:10px"><b class="serif tabular" style="font-size:20px">${S.pending}</b><div style="font-size:11px;color:var(--muted)">pending changes</div></div>
+              <div style="flex:1;background:var(--surface-2);border:1.5px solid var(--border-soft);border-radius:12px;padding:10px"><b class="serif" style="font-size:15px;display:block;margin-top:4px">${S.syncedAt}</b><div style="font-size:11px;color:var(--muted)">last synced</div></div>
+            </div>
+            <div class="p-row"><div>Offline-first mode<small>Save locally before syncing</small></div><button class="toggle ${S.offline ? '' : 'off'}" onclick="S.offline=!S.offline;render()"></button></div>
+            <div class="p-row"><div>Daily Reminder<small>8:00 AM · classes &amp; tasks</small></div><button class="toggle ${S.dailyReminder ? '' : 'off'}" onclick="S.dailyReminder=!S.dailyReminder;render()"></button></div>
+            <button class="sm-btn pr" style="width:100%;height:40px;margin-top:10px" onclick="doSync()">${S.syncing ? 'Syncing…' : 'Sync Now'}</button>
+          </div>`;
+      }
+
+      // Sub-view 4: Semesters (Dropdown + 3-Dot Overflow Menu)
+      if (S.profileView === 'semesters') {
+        return `
+          <button class="back-btn" onclick="S.profileView=null;S.openMoreMenu=null;render()">← Back to Profile</button>
+          <div class="stack">
+            <div class="card">
+              <div class="sec-head" style="align-items:center">
+                <h3>Active Semester</h3>
+                <div class="more-wrap">
+                  <button class="more-btn" onclick="event.stopPropagation();S.openMoreMenu=S.openMoreMenu==='header'?null:'header';render()" aria-label="Semester options">⋮</button>
+                  ${S.openMoreMenu === 'header' ? `
+                    <div class="more-menu" onclick="event.stopPropagation()">
+                      <button onclick="addNewSemester()">＋ Add New Semester</button>
+                      <button onclick="semAction('${activeSem.id}','archived')">📦 Archive Current</button>
+                      <button class="danger" onclick="semAction('${activeSem.id}','bin')">🗑 Delete Current</button>
+                    </div>` : ''}
+                </div>
+              </div>
+              <select class="sem-select" onchange="switchSemester(this.value)">
+                ${S.sems.map(sm => `<option value="${sm.id}" ${sm.id === S.activeSemId ? 'selected' : ''}>${sm.n}${sm.st === 'bin' ? ' (Bin)' : sm.st === 'archived' ? ' (Archived)' : ''}</option>`).join('')}
+              </select>
+            </div>
+
+            <div class="card">
+              <div class="sec-head"><h3>All Semesters</h3><span>${S.sems.length} total</span></div>
+              ${S.sems.map(sm => `
+                <div class="p-row">
+                  <div>
+                    <strong style="font-size:13px">${sm.n}</strong>
+                    <small>${sm.st === 'active' ? 'Active now' : sm.st === 'archived' ? 'Archived · read only' : `In Bin · deletes in ${sm.left} days`}</small>
+                  </div>
+                  <div class="more-wrap">
+                    <button class="more-btn" onclick="event.stopPropagation();S.openMoreMenu=S.openMoreMenu==='${sm.id}'?null:'${sm.id}';render()" aria-label="Manage semester">⋮</button>
+                    ${S.openMoreMenu === sm.id ? `
+                      <div class="more-menu" onclick="event.stopPropagation()">
+                        ${sm.st !== 'active' ? `<button onclick="semAction('${sm.id}','active')">✓ Restore / Set Active</button>` : ''}
+                        ${sm.st === 'active' ? `<button onclick="semAction('${sm.id}','archived')">📦 Archive Semester</button>` : ''}
+                        ${sm.st !== 'bin' ? `<button class="danger" onclick="semAction('${sm.id}','bin')">🗑 Delete Semester</button>` : ''}
+                      </div>` : ''}
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>`;
+      }
+
+      // Main Google-Style Profile Settings Menu
+      return `
+        <div class="stack">
+          <div class="card prof-hero">
+            <div class="avatar" style="width:52px;height:52px;font-size:19px">PP</div>
+            <div style="min-width:0;flex:1">
+              <h2 class="serif" style="font-size:19px;line-height:1.15">Piyush Patel</h2>
+              <div style="font-size:12px;color:var(--muted)">ps25805588@gmail.com</div>
+              <div style="font-size:11px;font-weight:700;color:var(--sage-d);margin-top:2px">IIITDM Jabalpur · B.Tech ECE</div>
+            </div>
+          </div>
+
+          <div class="card" style="padding:10px 14px">
+            <button class="menu-row" onclick="S.profileView='personal';render()">
+              <div style="display:flex;align-items:center;gap:12px">
+                <div class="menu-icon">👤</div>
+                <div><strong style="font-size:13.5px">Personal Info</strong><div style="font-size:11.5px;color:var(--muted)">Account, institute &amp; branch details</div></div>
+              </div>
+              <span class="menu-chev">›</span>
+            </button>
+
+            <button class="menu-row" onclick="S.profileView='export';render()">
+              <div style="display:flex;align-items:center;gap:12px">
+                <div class="menu-icon">📦</div>
+                <div><strong style="font-size:13.5px">Export &amp; Backup</strong><div style="font-size:11.5px;color:var(--muted)">Download CSV, JSON backup &amp; restore</div></div>
+              </div>
+              <span class="menu-chev">›</span>
+            </button>
+
+            <button class="menu-row" onclick="S.profileView='sync';render()">
+              <div style="display:flex;align-items:center;gap:12px">
+                <div class="menu-icon">🔄</div>
+                <div><strong style="font-size:13.5px">Sync &amp; Reminders</strong><div style="font-size:11.5px;color:var(--muted)">${S.pending} pending · Daily 8:00 AM alert</div></div>
+              </div>
+              <span class="menu-chev">›</span>
+            </button>
+
+            <button class="menu-row" onclick="S.profileView='semesters';render()">
+              <div style="display:flex;align-items:center;gap:12px">
+                <div class="menu-icon">🎓</div>
+                <div><strong style="font-size:13.5px">Semesters</strong><div style="font-size:11.5px;color:var(--muted)">${activeSem.n}</div></div>
+              </div>
+              <span class="menu-chev">›</span>
+            </button>
+          </div>
+        </div>`;
+    }
+
+    /* =====================================================================
+       6. FRAME BUILDER & BOOT
+       ===================================================================== */
+    function buildFrame(mode) {
+      const subTitle = S.tab === 'dashboard' ? 'Thu 24 Dec · lectures only, 75% rule'
+        : S.tab === 'subjects' ? 'Tap P / A / C · Corner sticker tags'
+        : S.tab === 'calendar' ? 'Synced Day & Date Editor'
+        : (S.profileView ? 'Google-style settings' : 'Account & app preferences');
+
+      const body = S.tab === 'dashboard' ? renderDashboard(mode)
+        : S.tab === 'subjects' ? renderSubjects()
+        : S.tab === 'calendar' ? renderCalendar()
+        : renderProfile();
+
+      const bellPop = S.bell ? `
+        <div class="bell-pop">
+          <h4>Today’s reminders</h4>
+          <div><strong>16:00 · Submit DSP assignment</strong>Task reminder</div>
+          <div><strong>17:00 · DSA Extra Class</strong>Pending attendance mark</div>
+          <div><strong>${S.pending} changes waiting</strong>Tap Sync anytime</div>
+        </div>` : '';
+
+      const titleHTML = S.tab === 'dashboard'
+        ? `<h2 class="hdr-greeting">Good morning, Piyush</h2>`
+        : `<h2>${S.tab.charAt(0).toUpperCase() + S.tab.slice(1)}</h2>`;
+
+      const hdr = `
+        <div class="hdr">
+          <div>${titleHTML}<small>${subTitle}</small></div>
+          <div class="hdr-right">
+            ${mascotBadge()}
+            <button class="icon-btn" onclick="S.bell=!S.bell;render()" aria-label="Notifications">${ico('bell')}<span class="dot"></span></button>
+            <button class="avatar" onclick="go('profile')">PP</button>
+          </div>
+          ${bellPop}
+        </div>`;
+
+      const navs = [['dashboard', 'Dashboard', 'dash'], ['subjects', 'Subjects', 'sub'], ['calendar', 'Calendar', 'cal'], ['profile', 'Profile', 'pro']];
+      const sp = S.syncing ? 'spin' : '';
+
+      const rail = `
+        <aside class="rail">
+          <div class="logo-box"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></div>
+          ${navs.map(([k, n, i]) => `<button class="rail-btn ${S.tab === k ? 'on' : ''}" onclick="go('${k}')">${ico(i)}${n}</button>`).join('')}
+          <button class="sync-rail ${sp}" onclick="doSync()" aria-label="Sync">${ico('sync', 2.1)}</button>
+        </aside>`;
+
+      const mobNav = `
+        <nav class="mob-nav">
+          <button class="mob-tab ${S.tab === 'dashboard' ? 'on' : ''}" onclick="go('dashboard')">${ico('dash')}Dashboard</button>
+          <button class="mob-tab ${S.tab === 'subjects' ? 'on' : ''}" onclick="go('subjects')">${ico('sub')}Subjects</button>
+          <button class="sync-mob ${sp}" onclick="doSync()" aria-label="Sync">${ico('sync', 2.2)}</button>
+          <span class="sync-sub">${S.syncing ? 'Syncing…' : S.pending ? `${S.pending} waiting` : 'Synced'}</span>
+          <button class="mob-tab ${S.tab === 'calendar' ? 'on' : ''}" style="grid-column:4" onclick="go('calendar')">${ico('cal')}Calendar</button>
+          <button class="mob-tab ${S.tab === 'profile' ? 'on' : ''}" onclick="go('profile')">${ico('pro')}Profile</button>
+        </nav>`;
+
+      return mode === 'd'
+        ? `<div class="app-frame d" onclick="if(S.openMoreMenu){S.openMoreMenu=null;render();}">${rail}<div class="main-col">${hdr}<div class="scroll-body">${body}</div></div></div>`
+        : `<div class="app-frame m" onclick="if(S.openMoreMenu){S.openMoreMenu=null;render();}">${'<div class="main-col">' + hdr + '<div class="scroll-body">' + body + '</div></div>' + mobNav}</div>`;
+    }
+
+    function render() {
+      const scrolls = [...document.querySelectorAll('.scroll-body')].map(el => el.scrollTop);
+      document.getElementById('D').innerHTML = buildFrame('d');
+      document.getElementById('M').innerHTML = buildFrame('m');
+      document.querySelectorAll('.scroll-body').forEach((el, i) => el.scrollTop = scrolls[i] || 0);
+    }
+
+    render();
+  </script>
+</body>
+</html>

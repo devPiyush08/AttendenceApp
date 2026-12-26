@@ -1,0 +1,372 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
+import {
+  MAX_NOTE_LEN,
+  MAX_ROOM_LEN,
+  Session,
+  SessionStatus,
+  SessionType,
+  Subject,
+  toIsoDate,
+} from '../lib/sketchbook';
+
+interface SessionDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  subjects: Subject[];
+  defaultSubjectId?: string;
+  defaultDate?: string;
+  defaultTimeSlot?: string;
+  defaultStatus?: SessionStatus;
+  defaultType?: SessionType;
+  lockType?: SessionType;
+  editing?: Session | null;
+  onSave: (input: {
+    sessionId?: string;
+    subjectId: string;
+    date: string;
+    timeSlot: string;
+    endTime?: string;
+    room?: string;
+    type: SessionType;
+    status: SessionStatus;
+    notify?: boolean;
+    note?: string;
+  }) => Promise<void>;
+}
+
+export function SessionDialog({
+  open,
+  onOpenChange,
+  subjects,
+  defaultSubjectId,
+  defaultDate,
+  defaultTimeSlot,
+  defaultStatus,
+  defaultType = 'extra',
+  lockType,
+  editing,
+  onSave,
+}: SessionDialogProps) {
+  const [subjectId, setSubjectId] = useState('');
+  const [date, setDate] = useState(toIsoDate(new Date()));
+  const [timeSlot, setTimeSlot] = useState('11:00');
+  const [endTime, setEndTime] = useState('');
+  const [room, setRoom] = useState('');
+  const [type, setType] = useState<SessionType>(lockType || defaultType);
+  const [status, setStatus] = useState<SessionStatus>('U');
+  const [note, setNote] = useState('');
+  const [notify, setNotify] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
+  const isLockedRegular = Boolean(editing && editing.type === 'regular');
+
+  useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+    setError(null);
+    if (editing) {
+      setSubjectId(editing.subjectId);
+      setDate(editing.date);
+      setTimeSlot(editing.timeSlot);
+      setEndTime(editing.endTime || '');
+      setRoom(editing.room || '');
+      setType(editing.type);
+      setStatus(editing.status);
+      setNote(editing.note || '');
+      setNotify(Boolean(editing.notify));
+    } else {
+      setSubjectId(defaultSubjectId || subjects[0]?.id || '');
+      setDate(defaultDate || toIsoDate(new Date()));
+      setTimeSlot(defaultTimeSlot || '11:00');
+      setEndTime('');
+      setRoom('');
+      setType(lockType || defaultType);
+      setStatus(defaultStatus ?? 'U');
+      setNote('');
+      setNotify(false);
+    }
+  }, [open, editing, defaultSubjectId, defaultDate, defaultTimeSlot, defaultStatus, defaultType, lockType, subjects]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subjectId) {
+      setError('Please pick a subject.');
+      return;
+    }
+    const cleanStart = timeSlot || '11:00';
+    const cleanEnd = endTime.trim();
+    if (cleanEnd && cleanEnd <= cleanStart) {
+      setError('End time must be after start time.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave({
+        sessionId: editing?.id,
+        subjectId,
+        date: isLockedRegular && editing ? editing.date : date,
+        timeSlot: isLockedRegular && editing ? editing.timeSlot : cleanStart,
+        endTime: cleanEnd || undefined,
+        room: room.trim().slice(0, MAX_ROOM_LEN),
+        type: isLockedRegular && editing ? editing.type : !editing && lockType ? lockType : type,
+        status,
+        notify,
+        note: note.trim().slice(0, MAX_NOTE_LEN),
+      });
+      onOpenChange(false);
+    } catch {
+      setError('Could not save session. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {editing ? 'Edit Session' : type === 'extra' ? 'Add Extra Class' : 'Log Lecture'}
+          </DialogTitle>
+          <DialogDescription>
+            Cancelled classes never affect attended or total counts.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-3.5">
+          {!editing && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                Subject
+              </span>
+              <select
+                value={subjectId}
+                onChange={(e) => setSubjectId(e.target.value)}
+                className="sk-input px-3 py-2 text-[13px] font-semibold"
+                required
+              >
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code ? `${s.code} · ${s.name}` : s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+              Date{isLockedRegular ? ' (Locked)' : ''}
+            </span>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              disabled={isLockedRegular}
+              className="sk-input px-3 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
+              required
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                Start Time{isLockedRegular ? ' (Locked)' : ''}
+              </span>
+              <input
+                type="time"
+                value={timeSlot}
+                onChange={(e) => setTimeSlot(e.target.value)}
+                disabled={isLockedRegular}
+                className="sk-input px-3 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
+                required
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                End Time (optional)
+              </span>
+              <input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+                className="sk-input px-3 py-2 text-[13px]"
+              />
+            </label>
+          </div>
+
+          {isLockedRegular && (
+            <span className="-mt-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+              Date, start time, and type are locked on regular classes to keep schedule sync intact.
+            </span>
+          )}
+
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+              Room (optional)
+            </span>
+            <input
+              type="text"
+              value={room}
+              onChange={(e) => setRoom(e.target.value)}
+              maxLength={MAX_ROOM_LEN}
+              placeholder="e.g. Room 204, Lab B"
+              className="sk-input px-3 py-2 text-[13px]"
+            />
+          </label>
+
+          {isLockedRegular ? null : !editing && lockType ? (
+            <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+              {lockType === 'extra'
+                ? 'One-time extra class on this date only. Manage regular classes in Day Editor.'
+                : 'Logs a regular session on this date.'}
+            </span>
+          ) : (
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                Type
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {(['regular', 'extra'] as SessionType[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    disabled={Boolean(editing)}
+                    onClick={() => setType(t)}
+                    className={`sk-btn py-2 text-[12.5px] capitalize disabled:cursor-not-allowed disabled:opacity-70 ${
+                      type === t ? 'sk-btn-active' : ''
+                    }`}
+                    style={{
+                      background:
+                        type === t
+                          ? t === 'extra'
+                            ? 'var(--terra-bg)'
+                            : 'var(--sage-bg)'
+                          : 'var(--surface-2)',
+                      color:
+                        type === t
+                          ? t === 'extra'
+                            ? 'var(--terra)'
+                            : 'var(--sage-d)'
+                          : 'var(--muted)',
+                    }}
+                  >
+                    {t} class
+                  </button>
+                ))}
+              </div>
+              {!editing && (
+                <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {type === 'regular'
+                    ? 'Logs a regular session on this date.'
+                    : 'One-time class on this date only (not added to Day schedule).'}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+              {status === 'U' ? 'Status · Unmarked (optional)' : 'Status · Tap active to clear'}
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setStatus(status === 'P' ? 'U' : 'P')}
+                className={`sk-btn sk-btn-p py-2 text-[12.5px] ${
+                  status === 'P' ? 'sk-btn-active' : ''
+                }`}
+              >
+                ✓ Present
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatus(status === 'A' ? 'U' : 'A')}
+                className={`sk-btn sk-btn-a py-2 text-[12.5px] ${
+                  status === 'A' ? 'sk-btn-active' : ''
+                }`}
+              >
+                ✗ Absent
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatus(status === 'C' ? 'U' : 'C')}
+                className={`sk-btn sk-btn-c py-2 text-[12.5px] ${
+                  status === 'C' ? 'sk-btn-active' : ''
+                }`}
+              >
+                ⊘ Cancelled
+              </button>
+            </div>
+          </div>
+
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+              Note (optional)
+            </span>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={MAX_NOTE_LEN}
+              rows={2}
+              placeholder="e.g. Guest lecture, substitute professor, quiz…"
+              className="sk-input resize-none px-3 py-2 text-[13px]"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between rounded-[11px] px-3 py-2.5" style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border-soft)' }}>
+            <div className="pr-2">
+              <span className="block text-[12.5px] font-semibold">Notification reminder (optional)</span>
+              <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                Keep this class flagged for alerts
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={notify}
+              onClick={() => setNotify((v) => !v)}
+              className={`sk-toggle ${notify ? '' : 'off'}`}
+            />
+          </label>
+
+          {error && (
+            <p className="rounded-[10px] px-3 py-2 text-[12px] font-semibold" style={{ background: 'var(--terra-bg)', color: 'var(--terra)' }}>
+              {error}
+            </p>
+          )}
+
+          <div className="mt-1 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              className="sk-btn px-4 py-2 text-[12.5px]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]"
+            >
+              {saving ? 'Saving…' : editing ? 'Save Session' : 'Add Session'}
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

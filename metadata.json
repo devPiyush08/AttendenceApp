@@ -1,0 +1,6 @@
+{
+  "name": "Smart Attendance Manager",
+  "description": "An intelligent attendance system with predictive insights, safe bunk limits, and offline capabilities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

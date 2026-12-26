@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated student profile and app preferences",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 256 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "institute": { "type": "string", "maxLength": 120 },
+        "branch": { "type": "string", "maxLength": 100 },
+        "defaultTarget": { "type": "number" },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "offlineMode": { "type": "boolean" },
+        "dailyReminder": { "type": "boolean" },
+        "reminderTime": { "type": "string", "maxLength": 10 },
+        "reminderSetupDone": { "type": "boolean" },
+        "chimeEnabled": { "type": "boolean" },
+        "activeSemId": { "type": "string", "maxLength": 128 },
+        "lastSyncedAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "Semester": {
+      "title": "Semester",
+      "description": "Academic semester container supporting archive and 30-day bin",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "archived", "bin"] },
+        "deletedAt": { "type": "string", "maxLength": 50 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "status", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "A course/subject tracked by the student",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "code": { "type": "string", "maxLength": 20 },
+        "baseA": { "type": "number" },
+        "baseT": { "type": "number" },
+        "totalClasses": { "type": "number" },
+        "presentCount": { "type": "number" },
+        "excusedCount": { "type": "number" },
+        "targetPercentage": { "type": "number" },
+        "schedule": { "type": "array", "description": "Bounded weekly timetable slots (max 14)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "totalClasses", "presentCount", "targetPercentage", "createdAt", "updatedAt"]
+    },
+    "Session": {
+      "title": "Session",
+      "description": "Single source of truth lecture session synced across Dashboard, Subjects, and Calendar",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "day": { "type": "number" },
+        "timeSlot": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "room": { "type": "string", "maxLength": 40 },
+        "type": { "type": "string", "enum": ["regular", "extra"] },
+        "status": { "type": "string", "enum": ["P", "A", "C", "U"] },
+        "notify": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subjectId", "date", "day", "timeSlot", "type", "status", "createdAt", "updatedAt"]
+    },
+    "CalItem": {
+      "title": "CalItem",
+      "description": "Separate Lab or Task item on Calendar (excluded from 75% lecture math)",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semId": { "type": "string", "maxLength": 128 },
+        "day": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "timeSlot": { "type": "string", "maxLength": 10 },
+        "kind": { "type": "string", "enum": ["lab", "task", "holiday"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "done": { "type": "boolean" },
+        "completedDates": { "type": "array", "description": "Bounded ISO dates completed for recurring templates (max 400)" },
+        "skippedDates": { "type": "array", "description": "Bounded ISO dates skipped/deleted for recurring templates (max 400)" },
+        "notify": { "type": "boolean" },
+        "isTemplate": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "day", "timeSlot", "kind", "title", "createdAt", "updatedAt"]
+    },
+    "History": {
+      "title": "History",
+      "description": "Legacy attendance log entry retained for backward compatibility",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "enum": ["present", "absent", "excused", "cancelled"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "User profile and preferences documents"
+    },
+    "users/{userId}/semesters/{semId}": {
+      "schema": "Semester",
+      "description": "Academic semesters owned by a user"
+    },
+    "users/{userId}/subjects/{subjectId}": {
+      "schema": "Subject",
+      "description": "Subjects owned by a user"
+    },
+    "users/{userId}/sessions/{sessionId}": {
+      "schema": "Session",
+      "description": "Lecture sessions (regular & extra) synced across views"
+    },
+    "users/{userId}/calItems/{itemId}": {
+      "schema": "CalItem",
+      "description": "Calendar labs and task reminders"
+    },
+    "users/{userId}/subjects/{subjectId}/history/{historyId}": {
+      "schema": "History",
+      "description": "Legacy subject attendance history logs"
+    }
+  }
+}

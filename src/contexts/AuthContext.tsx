@@ -2,12 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, Re
 import {
   User,
   signInWithPopup,
+  signInWithCredential,
   GoogleAuthProvider,
   browserPopupRedirectResolver,
   signOut as firebaseSignOut,
   onAuthStateChanged,
 } from 'firebase/auth';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { isNativeApp } from '../lib/platform';
+import { cancelAllReminders, scheduleDailyReminder } from '../lib/notifications';
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { useTheme, ThemeMode } from './ThemeContext';
 
@@ -188,13 +192,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [setTheme]);
 
-  // Call signInWithPopup synchronously inside the user click gesture and lock
-  // against overlapping popup operations (prevents Firebase v12 pending-promise assertion).
+  // Call signInWithPopup synchronously on web inside the user click gesture.
+  // On native Capacitor apps, use @capacitor-firebase/authentication and bridge
+  // the returned ID token into Firebase JS Auth via signInWithCredential.
   const signInWithGoogle = useCallback(() => {
     if (popupInFlightRef.current) return;
     popupInFlightRef.current = true;
     setSigningIn(true);
     setAuthError(null);
+
+    if (isNativeApp()) {
+      FirebaseAuthentication.signInWithGoogle()
+        .then(async (result) => {
+          const idToken = result.credential?.idToken;
+          if (!idToken) {
+            throw new Error('Missing Google ID token from native sign-in.');
+          }
+          const credential = GoogleAuthProvider.credential(idToken);
+          await signInWithCredential(auth, credential);
+        })
+        .catch((error: unknown) => {
+          const msg = formatAuthError(error);
+          if (msg) setAuthError(msg);
+          console.error('Error signing in with Google (native)', error);
+        })
+        .finally(() => {
+          popupInFlightRef.current = false;
+          setSigningIn(false);
+        });
+      return;
+    }
 
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
@@ -213,6 +240,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
+      if (isNativeApp()) {
+        await cancelAllReminders();
+        await FirebaseAuthentication.signOut();
+      }
       await firebaseSignOut(auth);
     } catch (error) {
       console.error('Error signing out', error);
@@ -260,6 +291,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (typeof prefs.dailyReminder === 'boolean') {
         patch.dailyReminder = prefs.dailyReminder;
         updates.dailyReminder = prefs.dailyReminder;
+        const nextTime =
+          typeof prefs.reminderTime === 'string' && prefs.reminderTime.trim()
+            ? prefs.reminderTime.trim()
+            : prevProfile.reminderTime;
+        scheduleDailyReminder(nextTime, prefs.dailyReminder).catch(() => {});
+      } else if (typeof prefs.reminderTime === 'string' && prefs.reminderTime.trim()) {
+        scheduleDailyReminder(prefs.reminderTime.trim(), prevProfile.dailyReminder).catch(() => {});
       }
       if (typeof prefs.reminderTime === 'string') {
         const val = prefs.reminderTime.trim().slice(0, 10) || '20:00';

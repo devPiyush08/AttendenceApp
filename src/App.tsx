@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SketchbookDataProvider } from './contexts/SketchbookDataContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntroAnimation } from './components/IntroAnimation';
+import { useNativeLifecycle } from './lib/syncLifecycle';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Subjects from './pages/Subjects';
@@ -29,6 +30,15 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (!user) return <Navigate to="/login" replace />;
 
   return <>{children}</>;
+}
+
+function NativeLifecycleBridge() {
+  const { profile } = useAuth();
+  useNativeLifecycle({
+    dailyReminder: profile.dailyReminder,
+    reminderTime: profile.reminderTime,
+  });
+  return null;
 }
 
 function AppInner() {
@@ -63,6 +73,7 @@ function AppInner() {
       )}
 
       <Router>
+        <NativeLifecycleBridge />
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route

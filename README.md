@@ -8,6 +8,10 @@ This contains everything you need to run your app locally.
 
 View your app in AI Studio: https://ai.studio/apps/43e80057-3224-4211-8735-54bda5bf119e
 
+## Platforms
+
+- **Web:** https://attendenceapp-eight.vercel.app
+
 ## Run Locally
 
 **Prerequisites:**  Node.js

@@ -1,6 +1,8 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { isNativeApp } from './platform';
+import { isAndroidApp, isNativeApp } from './platform';
+import { getNativeTheme, NativeAlarm } from './nativeAlarm';
 
+export const REMINDER_CHANNEL_ID = 'attendance_reminders';
 const DAILY_REMINDER_ID = 1001;
 
 export interface SessionReminderInput {
@@ -31,6 +33,25 @@ function parseTime(time: string): { hour: number; minute: number } {
   };
 }
 
+/** Ensure the high-importance notification channel exists before scheduling on Android 8+. */
+export async function ensureReminderChannel(): Promise<void> {
+  if (!isAndroidApp()) return;
+  try {
+    await LocalNotifications.createChannel({
+      id: REMINDER_CHANNEL_ID,
+      name: 'Attendance Reminders',
+      description: 'High-priority attendance class and daily reminders',
+      importance: 5,
+      visibility: 1,
+      sound: 'default',
+      vibration: true,
+      lights: true,
+    });
+  } catch (error) {
+    console.warn('Failed to create notification channel:', error);
+  }
+}
+
 /** Request Android 13+ / iOS local notification permission. Safe no-op on web. */
 export async function requestNotificationPermission(): Promise<boolean> {
   if (!isNativeApp()) return false;
@@ -52,8 +73,12 @@ export async function scheduleDailyReminder(
 ): Promise<void> {
   if (!isNativeApp()) return;
   try {
-    // Always clear previous daily reminder to avoid duplicates
+    await ensureReminderChannel();
     await LocalNotifications.cancel({ notifications: [{ id: DAILY_REMINDER_ID }] });
+
+    if (isAndroidApp()) {
+      await NativeAlarm.cancelAlarm({ id: DAILY_REMINDER_ID }).catch(() => {});
+    }
 
     if (!enabled) return;
 
@@ -61,10 +86,26 @@ export async function scheduleDailyReminder(
     if (!granted) return;
 
     const { hour, minute } = parseTime(time);
+
+    if (isAndroidApp()) {
+      // Use native exact AlarmManager + full-screen sketchbook AlarmActivity on Android
+      await NativeAlarm.scheduleAlarm({
+        id: DAILY_REMINDER_ID,
+        title: 'Attendance Reminder',
+        body: "Don't forget to mark today's classes.",
+        repeatDaily: true,
+        hour,
+        minute,
+        theme: getNativeTheme(),
+      });
+      return;
+    }
+
     await LocalNotifications.schedule({
       notifications: [
         {
           id: DAILY_REMINDER_ID,
+          channelId: REMINDER_CHANNEL_ID,
           title: 'Attendance Reminder',
           body: "Don't forget to mark today's classes.",
           schedule: {
@@ -89,6 +130,8 @@ export async function scheduleSessionNotifications(
 ): Promise<void> {
   if (!isNativeApp()) return;
   try {
+    await ensureReminderChannel();
+
     const pending = await LocalNotifications.getPending();
     const oldSessionIds = pending.notifications
       .filter((n) => n.id !== DAILY_REMINDER_ID)
@@ -98,7 +141,7 @@ export async function scheduleSessionNotifications(
     }
 
     const now = Date.now();
-    const notifications = sessions
+    const upcoming = sessions
       .map((s) => {
         if (!s.date || !s.time) return null;
         const { hour, minute } = parseTime(s.time);
@@ -109,25 +152,50 @@ export async function scheduleSessionNotifications(
         const label = s.title || s.subjectName || 'Upcoming class';
         return {
           id: hashToNotificationId(`session:${s.id}`),
+          sessionId: s.id,
           title: label,
           body: `Scheduled at ${s.time}`,
-          schedule: { at, allowWhileIdle: true },
+          at,
         };
       })
       .filter((n): n is NonNullable<typeof n> => n !== null);
 
-    if (notifications.length === 0) return;
+    if (upcoming.length === 0) return;
 
     const granted = await requestNotificationPermission();
     if (!granted) return;
 
-    await LocalNotifications.schedule({ notifications });
+    if (isAndroidApp()) {
+      const theme = getNativeTheme();
+      for (const item of upcoming.slice(0, 40)) {
+        await NativeAlarm.scheduleAlarm({
+          id: item.id,
+          title: item.title,
+          body: item.body,
+          triggerAt: item.at.getTime(),
+          repeatDaily: false,
+          theme,
+          sessionId: item.sessionId,
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    await LocalNotifications.schedule({
+      notifications: upcoming.map((item) => ({
+        id: item.id,
+        channelId: REMINDER_CHANNEL_ID,
+        title: item.title,
+        body: item.body,
+        schedule: { at: item.at, allowWhileIdle: true },
+      })),
+    });
   } catch (error) {
     console.warn('Failed to schedule session notifications:', error);
   }
 }
 
-/** Cancel all scheduled local notifications (e.g. on sign-out or toggle off). Safe no-op on web. */
+/** Cancel all scheduled local notifications & native alarms (e.g. on sign-out). Safe no-op on web. */
 export async function cancelAllReminders(): Promise<void> {
   if (!isNativeApp()) return;
   try {
@@ -136,6 +204,9 @@ export async function cancelAllReminders(): Promise<void> {
       await LocalNotifications.cancel({
         notifications: pending.notifications.map((n) => ({ id: n.id })),
       });
+    }
+    if (isAndroidApp()) {
+      await NativeAlarm.cancelAllAlarms().catch(() => {});
     }
   } catch (error) {
     console.warn('Failed to cancel reminders:', error);

@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { syncNativeAlarmTheme } from '../lib/nativeAlarm';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -25,6 +26,7 @@ function applyThemeToDom(mode: ThemeMode) {
 
 function persistTheme(mode: ThemeMode) {
   applyThemeToDom(mode);
+  syncNativeAlarmTheme(mode).catch(() => {});
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, mode);
   } catch {

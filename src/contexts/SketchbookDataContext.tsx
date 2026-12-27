@@ -27,6 +27,8 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
+import { isNativeApp } from '../lib/platform';
+import { scheduleSessionNotifications } from '../lib/notifications';
 import {
   buildRegularSessionKey,
   CalItem,
@@ -541,6 +543,31 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     if (!activeSemId) return [];
     return allCalItems.filter((c) => c.semId === activeSemId);
   }, [allCalItems, activeSemId]);
+
+  // Keep native Android/iOS session & task notifications in sync with notify-enabled items
+  useEffect(() => {
+    if (!isNativeApp() || !user) return;
+    const subjNameById = new Map(subjects.map((s) => [s.id, s.name]));
+    const reminderItems = [
+      ...sessions
+        .filter((s) => s.notify && s.date && s.timeSlot && s.status === 'U')
+        .map((s) => ({
+          id: s.id,
+          subjectName: subjNameById.get(s.subjectId) || 'Class',
+          date: s.date,
+          time: s.timeSlot,
+        })),
+      ...calItems
+        .filter((c) => c.notify && c.kind !== 'holiday' && c.date && c.timeSlot)
+        .map((c) => ({
+          id: `cal_${c.id}`,
+          title: c.title,
+          date: c.date as string,
+          time: c.timeSlot,
+        })),
+    ];
+    scheduleSessionNotifications(reminderItems).catch(() => {});
+  }, [user, subjects, sessions, calItems]);
 
   const hasPendingFirestoreWrites =
     writeFlags.semesters || writeFlags.subjects || writeFlags.sessions || writeFlags.calItems;

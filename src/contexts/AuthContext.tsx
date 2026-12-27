@@ -154,6 +154,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               // ignore
             }
 
+            const nextReminderTime =
+              typeof data.reminderTime === 'string' && data.reminderTime.trim()
+                ? data.reminderTime
+                : '20:00';
+            const nextDailyReminder = Boolean(data.dailyReminder);
+
             setProfile({
               fullName:
                 typeof data.fullName === 'string' && data.fullName.trim()
@@ -163,16 +169,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               branch: typeof data.branch === 'string' ? data.branch : '',
               defaultTarget: nextTarget,
               offlineMode: Boolean(data.offlineMode),
-              dailyReminder: Boolean(data.dailyReminder),
-              reminderTime:
-                typeof data.reminderTime === 'string' && data.reminderTime.trim()
-                  ? data.reminderTime
-                  : '20:00',
+              dailyReminder: nextDailyReminder,
+              reminderTime: nextReminderTime,
               reminderSetupDone: Boolean(data.reminderSetupDone),
               chimeEnabled: Boolean(data.chimeEnabled),
               activeSemId: typeof data.activeSemId === 'string' ? data.activeSemId : '',
               lastSyncedAt: typeof data.lastSyncedAt === 'string' ? data.lastSyncedAt : '',
             });
+
+            // Schedule daily reminder immediately after profile hydration on native apps
+            if (isNativeApp()) {
+              scheduleDailyReminder(nextReminderTime, nextDailyReminder).catch(() => {});
+            }
 
             // Only apply Firestore theme if the user has no explicit local preference saved
             if (data.theme === 'dark' || data.theme === 'light') {

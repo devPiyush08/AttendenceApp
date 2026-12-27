@@ -30,6 +30,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
+import { isAndroidApp } from '../lib/platform';
+import {
+  checkNativeAlarmPermissions,
+  type NativeAlarmPermissions,
+  openNativeAlarmSettings,
+} from '../lib/nativeAlarm';
 import {
   buildSketchBackupJson,
   buildSketchExportCsv,
@@ -93,6 +99,25 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
   const [section, setSection] = useState<ProfileSection>(
     initialSectionParam && validSections.includes(initialSectionParam) ? initialSectionParam : 'menu'
   );
+  const [androidPerms, setAndroidPerms] = useState<NativeAlarmPermissions | null>(null);
+
+  useEffect(() => {
+    if (!isAndroidApp() || section !== 'reminders') return;
+    let active = true;
+    const refresh = () => {
+      checkNativeAlarmPermissions().then((p) => {
+        if (active) setAndroidPerms(p);
+      });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [section]);
   const [fullName, setFullName] = useState(profile.fullName || user?.displayName || '');
   const [institute, setInstitute] = useState(profile.institute || '');
   const [branch, setBranch] = useState(profile.branch || '');
@@ -783,6 +808,67 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                 </button>
               </div>
             </div>
+
+            {isAndroidApp() && androidPerms && (
+              <div
+                className="flex flex-col gap-2 pt-3"
+                style={{ borderTop: '1px dashed var(--border-soft)' }}
+              >
+                <div className="text-[12px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                  Android Alarm Permissions
+                </div>
+                {(
+                  [
+                    {
+                      key: 'notifications' as const,
+                      label: 'Notifications',
+                      hint: 'Required on Android 13+ to display reminders',
+                      ok: androidPerms.notifications,
+                    },
+                    {
+                      key: 'exactAlarm' as const,
+                      label: 'Exact Alarms',
+                      hint: 'Fires reminders at the exact minute on Android 12+',
+                      ok: androidPerms.exactAlarm,
+                    },
+                    {
+                      key: 'fullScreenIntent' as const,
+                      label: 'Full-Screen Alarm',
+                      hint: 'Shows lock-screen alarm pop-up on Android 14+',
+                      ok: androidPerms.fullScreenIntent,
+                    },
+                  ] as const
+                ).map((perm) => (
+                  <div
+                    key={perm.key}
+                    className="flex items-center justify-between gap-2 rounded-[11px] px-3 py-2"
+                    style={{
+                      background: 'var(--surface-2)',
+                      border: '1.5px solid var(--border)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-bold">{perm.label}</div>
+                      <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        {perm.hint}
+                      </p>
+                    </div>
+                    {perm.ok ? (
+                      <span className="sk-mini-tag sk-mini-P shrink-0">Allowed</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openNativeAlarmSettings(perm.key)}
+                        className="sk-btn shrink-0 px-2.5 py-1 text-[11.5px]"
+                        style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
+                      >
+                        Open Settings
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div
               className="flex flex-wrap items-center justify-between gap-3 py-3"

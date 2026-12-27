@@ -271,7 +271,7 @@ export default function Dashboard() {
 
   const heatmap = useMemo(
     () => buildYearlyHeatmap(subjects, sessions, calItems, activeSemester?.createdAt, heatmapRange),
-    [subjects, sessions, calItems, activeSemester?.createdAt, heatmapRange, todayIso]
+    [subjects, sessions, calItems, activeSemester?.createdAt, heatmapRange]
   );
 
   // Scroll smoothly to current month on the right on mobile
@@ -306,15 +306,6 @@ export default function Dashboard() {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
-  });
-  const todayShort = today.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  });
-  const monthHeading = today.toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
   });
 
   const handleEnableReminder = async () => {

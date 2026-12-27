@@ -155,7 +155,7 @@ export function DayEditorSubjectDialog({
       const usedStarts = new Set((Object.values(prev) as DraftSlot[][]).flat().map((s) => s.startTime));
       const hourlyCandidates = Array.from({ length: 15 }, (_, i) => `${String(8 + i).padStart(2, '0')}:00`);
       const preferred = last ? addMinutesHHMM(last.endTime || last.startTime, 0) : '';
-      let nextStart =
+      const nextStart =
         preferred && preferred >= '08:00' && preferred <= '22:00' && !usedStarts.has(preferred)
           ? preferred
           : hourlyCandidates.find((c) => !usedStarts.has(c)) || '22:00';

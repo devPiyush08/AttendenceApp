@@ -13,7 +13,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Trash2,
   Upload,
   User,
 } from 'lucide-react';

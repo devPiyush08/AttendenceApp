@@ -796,13 +796,7 @@ export default function Calendar() {
             Loading calendar…
           </p>
         </div>
-      ) : entries.length === 0 ? (
-        isHolidaySelected ? (
-          <div className="sk-card py-6 text-center">
-            <p className="serif text-[18px]">Holiday</p>
-          </div>
-        ) : null
-      ) : (
+      ) : entries.length === 0 ? null : (
         <div className="relative pl-6">
           <div
             className="absolute bottom-3 left-[5px] top-3 w-[2px]"

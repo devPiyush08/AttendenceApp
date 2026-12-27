@@ -605,11 +605,11 @@ export default function Dashboard() {
           )}
 
           {/* Row 1: Overview (Ring + ONLY 2 Tabs: Marked & Tasks) + Today's Tasks */}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[0.95fr_1.05fr]">
-            <section className="sk-card relative flex flex-col p-4">
+          <div className="grid grid-cols-1 gap-2.5 md:gap-3 lg:grid-cols-[0.95fr_1.05fr]">
+            <section className="sk-card relative flex flex-col p-3 md:p-4">
               <CornerPlaneDoodle />
               <div className="flex items-center gap-1.5 pr-8">
-                <h2 className="serif text-[19px] font-bold">Overview</h2>
+                <h2 className="serif text-[17px] font-bold md:text-[19px]">Overview</h2>
                 <InfoButton
                   title="Overview"
                   text="Today's completion ring with Marked subjects and Tasks completed."
@@ -617,7 +617,71 @@ export default function Dashboard() {
                 />
               </div>
 
-              <div className="flex flex-1 items-center justify-center gap-5 pt-3 sm:justify-start">
+              {/* Compact single-row summary strip on mobile (< md) */}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 md:hidden">
+                <span
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[12px] font-bold"
+                  style={{
+                    background: 'var(--surface-2)',
+                    color: 'var(--ink)',
+                    border: '1.5px solid var(--border)',
+                  }}
+                >
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ background: todayRingColor, border: '1px solid var(--border)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="serif tabular">
+                    {insights.isHolidayToday && insights.totalExpected === 0
+                      ? 'Holiday today'
+                      : insights.totalExpected === 0
+                      ? 'Free today'
+                      : `${insights.totalDone}/${insights.totalExpected} done`}
+                  </span>
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/subjects')}
+                  className="inline-flex flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-bold"
+                  style={{
+                    background: 'var(--sage-bg)',
+                    color: 'var(--sage-d)',
+                    border: '1.5px solid var(--border)',
+                    boxShadow: 'var(--shadow-sm)',
+                  }}
+                >
+                  <span className="uppercase tracking-wide">Marked</span>
+                  <b className="serif tabular text-[13.5px] leading-none">
+                    {insights.classesMarked}/{todaysClasses.length}
+                  </b>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    document
+                      .getElementById('todays-tasks')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  }
+                  className="inline-flex flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-bold"
+                  style={{
+                    background: 'var(--honey-bg)',
+                    color: 'var(--honey-ink)',
+                    border: '1.5px solid var(--border)',
+                    boxShadow: 'var(--shadow-sm)',
+                  }}
+                >
+                  <span className="uppercase tracking-wide">Tasks</span>
+                  <b className="serif tabular text-[13.5px] leading-none">
+                    {insights.tasksDone}/{insights.tasksTotal}
+                  </b>
+                </button>
+              </div>
+
+              {/* Full circular gauge + stacked tabs on desktop (md+) */}
+              <div className="hidden flex-1 items-center justify-start gap-5 pt-3 md:flex">
                 <div className="relative grid h-[116px] w-[116px] shrink-0 place-items-center">
                   <svg width={116} height={116} viewBox="0 0 116 116" aria-hidden="true">
                     <circle
@@ -714,7 +778,7 @@ export default function Dashboard() {
             </section>
 
             {/* Today's Tasks ONLY */}
-            <section id="todays-tasks" className="sk-card relative flex flex-col p-4">
+            <section id="todays-tasks" className="sk-card relative flex flex-col p-3 md:p-4">
               <CornerSparkleDoodle />
               <div className="mb-2.5 flex items-center justify-between gap-2 pr-7">
                 <div className="flex items-center gap-1.5">
@@ -857,10 +921,10 @@ export default function Dashboard() {
           </div>
 
           {/* Row 2: SUBJECTS BREAKDOWN (Above Activity) */}
-          <section className="sk-card p-4">
-            <div className="mb-2.5 flex items-center justify-between gap-2">
+          <section className="sk-card p-3 md:p-4">
+            <div className="mb-2 flex items-center justify-between gap-2 md:mb-2.5">
               <div className="flex items-center gap-1.5">
-                <h2 className="serif text-[19px] font-bold">Subjects</h2>
+                <h2 className="serif text-[17px] font-bold md:text-[19px]">Subjects</h2>
                 <InfoButton
                   title="Subjects Breakdown"
                   text="All subjects in this semester, prioritized with today's subjects first. Black tick marks your target %."
@@ -872,7 +936,7 @@ export default function Dashboard() {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3">
               <div
                 className="rounded-[12px] p-3.5"
                 style={{

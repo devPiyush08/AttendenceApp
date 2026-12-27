@@ -331,10 +331,10 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="relative mx-auto flex w-full max-w-[1140px] items-center justify-between gap-3 px-4 pb-2.5 pt-3.5 md:px-8 md:pt-4">
+        <header className="relative mx-auto flex w-full max-w-[1140px] flex-col gap-2.5 px-4 pb-3 pt-4 md:flex-row md:items-center md:justify-between md:gap-3 md:px-8 md:pb-2.5 md:pt-4">
           <div className="min-w-0">
             {isDashboard ? (
-              <h1 className="cursive truncate text-[30px] leading-[1.06] md:text-[34px]">
+              <h1 className="cursive text-[28px] leading-[1.12] md:truncate md:text-[34px] md:leading-[1.06]">
                 {getGreetingPhrase()}, {firstName}
               </h1>
             ) : (
@@ -346,13 +346,16 @@ export function AppShell({
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {headerRightExtra}
-            <MascotMoodBadge
-              percentage={overall.percentage}
-              hasData={overall.hasData}
-              target={defaultTarget}
-            />
+          <div className="flex w-full items-center justify-between gap-2 md:w-auto md:shrink-0 md:justify-end">
+            <div className="flex min-w-0 items-center gap-2">
+              {headerRightExtra}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <MascotMoodBadge
+                percentage={overall.percentage}
+                hasData={overall.hasData}
+                target={defaultTarget}
+              />
 
             <button
               type="button"
@@ -478,6 +481,7 @@ export function AppShell({
             >
               {initials}
             </button>
+            </div>
           </div>
         </header>
 

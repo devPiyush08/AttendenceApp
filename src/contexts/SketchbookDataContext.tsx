@@ -19,6 +19,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  waitForPendingWrites,
   where,
   writeBatch,
   deleteField,
@@ -55,6 +56,8 @@ import {
   WORKING_DAY_OVERRIDE_SUBTITLE,
 } from '../lib/sketchbook';
 
+export type SyncStatus = 'offline' | 'syncing' | 'unsynced' | 'synced';
+
 interface SketchbookDataContextType {
   semesters: Semester[];
   activeSemesters: Semester[];
@@ -69,6 +72,8 @@ interface SketchbookDataContextType {
   unassignedSubjectsCount: number;
   dataLoading: boolean;
   syncing: boolean;
+  isOnline: boolean;
+  syncStatus: SyncStatus;
   pendingCount: number;
   lastSyncedLabel: string;
   // Semester actions
@@ -258,6 +263,42 @@ function parseRestoredCreatedAt(raw: unknown): Timestamp | ReturnType<typeof ser
   return serverTimestamp();
 }
 
+const SYNC_TIMEOUT_MS = 8000;
+
+function lastModifiedStorageKey(uid: string): string {
+  return `sam_last_modified_${uid}`;
+}
+
+function activeSemStorageKey(uid: string): string {
+  return `sam_active_sem_${uid}`;
+}
+
+function readStoredString(key: string): string {
+  try {
+    return window.localStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredString(key: string, value: string): void {
+  try {
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      window.setTimeout(() => reject(new Error('Sync timeout')), ms)
+    ),
+  ]);
+}
+
 export function SketchbookDataProvider({ children }: { children: React.ReactNode }) {
   const { user, profile, savePreferences } = useAuth();
   const { showToast } = useToast();
@@ -273,6 +314,11 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     calItems: false,
   });
   const [localPending, setLocalPending] = useState(0);
+  const [lastModifiedAt, setLastModifiedAt] = useState<string>('');
+  const [cachedActiveSemId, setCachedActiveSemId] = useState<string>('');
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
   const [writeFlags, setWriteFlags] = useState({
     semesters: false,
     subjects: false,
@@ -280,6 +326,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     calItems: false,
   });
   const [syncing, setSyncing] = useState(false);
+  const syncInFlightRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -288,6 +335,24 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       mountedRef.current = false;
     };
   }, []);
+
+  // Hydrate per-user persisted dirty timestamp and activeSemId immediately on user switch
+  useEffect(() => {
+    if (!user) {
+      setLastModifiedAt('');
+      setCachedActiveSemId('');
+      return;
+    }
+    setLastModifiedAt(readStoredString(lastModifiedStorageKey(user.uid)));
+    setCachedActiveSemId(readStoredString(activeSemStorageKey(user.uid)));
+  }, [user]);
+
+  // Keep local cached activeSemId in sync once profile arrives from Firestore
+  useEffect(() => {
+    if (!user || !profile.activeSemId) return;
+    setCachedActiveSemId(profile.activeSemId);
+    writeStoredString(activeSemStorageKey(user.uid), profile.activeSemId);
+  }, [user, profile.activeSemId]);
 
   useEffect(() => {
     if (!user) {
@@ -387,13 +452,14 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     [semesters]
   );
 
-  // Pick the selected semester from profile if valid (any non-binned semester), else first available semester
+  // Pick the selected semester from profile (or instant localStorage cache), else first available semester
   const activeSemId = useMemo(() => {
-    if (profile.activeSemId && activeSemesters.some((s) => s.id === profile.activeSemId)) {
-      return profile.activeSemId;
+    const preferred = profile.activeSemId || cachedActiveSemId;
+    if (preferred && activeSemesters.some((s) => s.id === preferred)) {
+      return preferred;
     }
     return activeSemesters[0]?.id ?? '';
-  }, [profile.activeSemId, activeSemesters]);
+  }, [profile.activeSemId, cachedActiveSemId, activeSemesters]);
 
   // Scope the live sessions listener strictly to the active semester (keeps limit(1000) safe per semester).
   // Full multi-semester history is fetched on demand via fetchFullExportData() for CSV/JSON exports.
@@ -479,15 +545,27 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
   const hasPendingFirestoreWrites =
     writeFlags.semesters || writeFlags.subjects || writeFlags.sessions || writeFlags.calItems;
 
-  // Automatically clear the optimistic waiting counter once Firestore confirms no pending local writes
-  useEffect(() => {
-    if (!hasPendingFirestoreWrites && localPending > 0) {
-      const t = window.setTimeout(() => setLocalPending(0), 600);
-      return () => window.clearTimeout(t);
-    }
-  }, [hasPendingFirestoreWrites, localPending]);
+  const isDirty = useMemo(() => {
+    if (!lastModifiedAt) return false;
+    const modMs = Date.parse(lastModifiedAt);
+    if (!Number.isFinite(modMs)) return false;
+    const syncMs = profile.lastSyncedAt ? Date.parse(profile.lastSyncedAt) : 0;
+    return modMs > (Number.isFinite(syncMs) ? syncMs : 0);
+  }, [lastModifiedAt, profile.lastSyncedAt]);
 
-  const pendingCount = hasPendingFirestoreWrites ? Math.max(1, localPending) : 0;
+  const pendingCount = hasPendingFirestoreWrites
+    ? Math.max(1, localPending)
+    : isDirty
+    ? Math.max(1, localPending)
+    : 0;
+
+  const syncStatus: SyncStatus = !isOnline
+    ? 'offline'
+    : syncing
+    ? 'syncing'
+    : hasPendingFirestoreWrites || isDirty
+    ? 'unsynced'
+    : 'synced';
 
   const dataLoading = Boolean(
     user &&
@@ -498,8 +576,13 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
   );
 
   const bumpPending = useCallback(() => {
+    const nowIso = new Date().toISOString();
     setLocalPending((n) => n + 1);
-  }, []);
+    setLastModifiedAt(nowIso);
+    if (user) {
+      writeStoredString(lastModifiedStorageKey(user.uid), nowIso);
+    }
+  }, [user]);
 
   const createSemester = useCallback(
     async (rawName: string): Promise<string | null> => {
@@ -527,9 +610,14 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
 
   const selectSemester = useCallback(
     async (semId: string) => {
+      setCachedActiveSemId(semId);
+      if (user) {
+        writeStoredString(activeSemStorageKey(user.uid), semId);
+      }
+      bumpPending();
       await savePreferences({ activeSemId: semId });
     },
-    [savePreferences]
+    [user, bumpPending, savePreferences]
   );
 
   const renameSemester = useCallback(
@@ -783,13 +871,27 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (!user) return;
       const uid = user.uid;
       try {
-        // Query with single-field ownerId filter to avoid requiring a composite index
-        const sessSnap = await getDocs(
-          query(collection(db, 'users', uid, 'sessions'), where('ownerId', '==', uid))
-        );
-        const matchingSessRefs = sessSnap.docs
-          .filter((d) => d.data().subjectId === subjectId)
-          .map((d) => d.ref);
+        let matchingSessRefs;
+        try {
+          const targetedSnap = await getDocs(
+            query(
+              collection(db, 'users', uid, 'sessions'),
+              where('ownerId', '==', uid),
+              where('subjectId', '==', subjectId)
+            )
+          );
+          matchingSessRefs = targetedSnap.docs.map((d) => d.ref);
+        } catch (queryErr) {
+          // Fallback only if Firestore requires a composite index that hasn't been deployed
+          const errMsg = queryErr instanceof Error ? queryErr.message.toLowerCase() : '';
+          if (!errMsg.includes('index')) throw queryErr;
+          const sessSnap = await getDocs(
+            query(collection(db, 'users', uid, 'sessions'), where('ownerId', '==', uid))
+          );
+          matchingSessRefs = sessSnap.docs
+            .filter((d) => d.data().subjectId === subjectId)
+            .map((d) => d.ref);
+        }
         const histSnap = await getDocs(
           query(
             collection(db, 'users', uid, 'subjects', subjectId, 'history'),
@@ -809,10 +911,12 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         }
         bumpPending();
       } catch (err) {
+        console.error('Error deleting subject:', err);
+        showToast({ message: 'Could not delete subject. Please try again.' });
         handleFirestoreError(err, OperationType.DELETE, `users/${uid}/subjects/${subjectId}`);
       }
     },
-    [user, bumpPending]
+    [user, bumpPending, showToast]
   );
 
   const markRegularSession = useCallback(
@@ -1544,25 +1648,73 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     [user, allCalItems, bumpPending, showToast, reportWriteError]
   );
 
+  const runSync = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!user || syncInFlightRef.current) return;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (mountedRef.current) setIsOnline(false);
+        if (!opts?.silent && mountedRef.current) {
+          showToast({ message: "You're offline · changes saved locally" });
+        }
+        return;
+      }
+
+      syncInFlightRef.current = true;
+      if (mountedRef.current) setSyncing(true);
+
+      try {
+        // Confirm all queued Firestore writes reached the server before marking synced
+        await withTimeout(waitForPendingWrites(db), SYNC_TIMEOUT_MS);
+        const nowIso = new Date().toISOString();
+        await withTimeout(savePreferences({ lastSyncedAt: nowIso }), SYNC_TIMEOUT_MS);
+
+        if (mountedRef.current) {
+          setLocalPending(0);
+          setLastModifiedAt('');
+          writeStoredString(lastModifiedStorageKey(user.uid), '');
+          if (!opts?.silent) {
+            showToast({ message: 'All changes synced to cloud' });
+          }
+        }
+      } catch (err) {
+        console.warn('Sync failed or timed out:', err);
+        if (!opts?.silent && mountedRef.current) {
+          showToast({
+            message:
+              typeof navigator !== 'undefined' && !navigator.onLine
+                ? "You're offline · changes saved locally"
+                : 'Sync timed out · will retry when online',
+          });
+        }
+      } finally {
+        syncInFlightRef.current = false;
+        if (mountedRef.current) setSyncing(false);
+      }
+    },
+    [user, savePreferences, showToast]
+  );
+
   const syncNow = useCallback(async () => {
-    if (!user || syncing) return;
-    setSyncing(true);
-    try {
-      const nowIso = new Date().toISOString();
-      await savePreferences({ lastSyncedAt: nowIso });
-      setLocalPending(0);
-      await new Promise((r) => window.setTimeout(r, 420));
-      if (mountedRef.current) {
-        showToast({ message: 'All changes synced to cloud' });
-      }
-    } catch {
-      if (mountedRef.current) {
-        showToast({ message: 'Saved locally · will retry when online' });
-      }
-    } finally {
-      if (mountedRef.current) setSyncing(false);
-    }
-  }, [user, syncing, savePreferences, showToast]);
+    await runSync({ silent: false });
+  }, [runSync]);
+
+  // Track online/offline transitions and auto-sync queued writes on reconnect
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      runSync({ silent: true }).catch(() => {});
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [runSync]);
 
   const fetchFullExportData = useCallback(async () => {
     if (!user) {
@@ -1801,6 +1953,8 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         unassignedSubjectsCount,
         dataLoading,
         syncing,
+        isOnline,
+        syncStatus,
         pendingCount,
         lastSyncedLabel,
         createSemester,

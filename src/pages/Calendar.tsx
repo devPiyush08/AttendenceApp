@@ -489,29 +489,6 @@ export default function Calendar() {
             </button>
           )}
         </div>
-        {activeSemesters.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span
-              className="hidden text-[11px] font-bold uppercase tracking-wider sm:inline"
-              style={{ color: 'var(--muted)' }}
-            >
-              Semester
-            </span>
-            <select
-              value={activeSemId}
-              onChange={(e) => selectSemester(e.target.value)}
-              aria-label="Current semester"
-              className="sk-input max-w-[210px] px-3 py-1.5 text-[12.5px] font-bold"
-              style={{ background: 'var(--sage-bg)', color: 'var(--sage-d)' }}
-            >
-              {activeSemesters.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </div>
 
       {/* Gentle Inline Semester Banner when none exist (never hides calendar!) */}
@@ -602,7 +579,7 @@ export default function Calendar() {
         )}
 
         <div
-          className="grid flex-1 grid-cols-7 gap-1 pb-1 pt-3 md:gap-1.5"
+          className="grid flex-1 grid-cols-7 gap-1 overflow-visible pb-1 pt-5 md:gap-1.5 md:pt-4"
           onTouchStart={handleWeekTouchStart}
           onTouchEnd={handleWeekTouchEnd}
         >
@@ -663,7 +640,7 @@ export default function Calendar() {
               >
                 {dayIsHoliday && (
                   <span
-                    className="sk-sticker-hang pointer-events-none absolute -top-2.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap !px-1 !py-[1px] !text-[6.5px] md:!px-1.5 md:!text-[7.5px]"
+                    className="sk-sticker-hang sk-holiday-tag pointer-events-none absolute -top-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap !px-2 !py-0.5 !text-[10px] !font-bold !leading-none !tracking-wider"
                     style={{
                       background: 'var(--holiday-bg)',
                       color: 'var(--holiday)',

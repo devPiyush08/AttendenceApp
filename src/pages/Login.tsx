@@ -145,6 +145,13 @@ interface LoginViewProps {
 
 /** Clean full-bleed 50/50 split login screen matching the reference mockup. */
 function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, onBack }: LoginViewProps) {
+  const isDark = theme === 'dark';
+  const cardBg = isDark ? '#22221F' : '#FBF8F1';
+  const cardBorder = isDark ? '#4E4D47' : '#2B2A24';
+  const cardInk = isDark ? '#EDE7DC' : '#2B2A24';
+  const cardMuted = isDark ? '#A6A196' : '#6E685C';
+  const cardRule = isDark ? '#3A3A35' : '#E5DEC9';
+  const cardShadow = isDark ? '5px 5px 0 rgba(0, 0, 0, 0.45)' : '5px 5px 0 rgba(16, 26, 20, 0.35)';
   const ringR = 24;
   const ringC = 2 * Math.PI * ringR;
   const previewPct = 82;
@@ -232,10 +239,10 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
             disabled={signingIn}
             className="mt-7 flex h-12 w-full cursor-pointer items-center justify-center gap-3 rounded-[12px] px-5 text-[14.5px] font-bold whitespace-nowrap transition-transform active:translate-x-[1px] active:translate-y-[1px] disabled:opacity-60"
             style={{
-              background: '#FFFFFF',
-              color: '#2B2A24',
-              border: '1.8px solid #2B2A24',
-              boxShadow: '3px 3px 0 #2B2A24',
+              background: isDark ? '#282824' : '#FFFFFF',
+              color: isDark ? '#EDE7DC' : '#2B2A24',
+              border: isDark ? '1.8px solid #595851' : '1.8px solid #2B2A24',
+              boxShadow: isDark ? '3px 3px 0 rgba(0, 0, 0, 0.5)' : '3px 3px 0 #2B2A24',
             }}
           >
             <GoogleMark />
@@ -265,10 +272,10 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
           aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           className="absolute right-8 top-7 grid h-9 w-9 cursor-pointer place-items-center rounded-[10px] transition-transform active:translate-x-[1px] active:translate-y-[1px]"
           style={{
-            background: '#FFFFFF',
-            color: '#2B2A24',
-            border: '1.8px solid #2B2A24',
-            boxShadow: '2px 2px 0 rgba(16, 26, 20, 0.4)',
+            background: isDark ? '#282824' : '#FFFFFF',
+            color: isDark ? '#EDE7DC' : '#2B2A24',
+            border: isDark ? '1.8px solid #595851' : '1.8px solid #2B2A24',
+            boxShadow: isDark ? '2px 2px 0 rgba(0, 0, 0, 0.45)' : '2px 2px 0 rgba(16, 26, 20, 0.4)',
           }}
         >
           {theme === 'dark' ? <Sun className="h-[16px] w-[16px]" /> : <Moon className="h-[16px] w-[16px]" />}
@@ -280,22 +287,22 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
           <div
             className="absolute -left-6 top-8 z-0 h-[190px] w-[150px] rounded-[14px] p-4"
             style={{
-              background: '#FBF8F1',
-              border: '2px solid #2B2A24',
-              boxShadow: '4px 4px 0 rgba(16, 26, 20, 0.35)',
+              background: cardBg,
+              border: `2px solid ${cardBorder}`,
+              boxShadow: cardShadow,
               transform: 'rotate(-8deg)',
             }}
             aria-hidden="true"
           >
-            <div className="h-2.5 w-16 rounded-full" style={{ background: '#E2DAC9' }} />
-            <div className="mt-5 flex gap-3 text-[11px] font-bold" style={{ color: '#5C5750' }}>
+            <div className="h-2.5 w-16 rounded-full" style={{ background: isDark ? '#3A3A35' : '#E2DAC9' }} />
+            <div className="mt-5 flex gap-3 text-[11px] font-bold" style={{ color: cardMuted }}>
               <span>S</span>
               <span>M</span>
               <span>T</span>
             </div>
             <div className="mt-3 flex items-center gap-2.5">
-              <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: '#E2DAC9' }} />
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: '#3F6A4A' }} />
+              <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: isDark ? '#3A3A35' : '#E2DAC9' }} />
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: isDark ? '#7EA986' : '#3F6A4A' }} />
             </div>
           </div>
 
@@ -334,20 +341,20 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
           <div
             className="relative z-10 ml-10 -mb-[30px] rounded-[16px] p-5 pb-12"
             style={{
-              background: '#FBF8F1',
-              border: '2px solid #2B2A24',
-              boxShadow: '5px 5px 0 rgba(16, 26, 20, 0.35)',
+              background: cardBg,
+              border: `2px solid ${cardBorder}`,
+              boxShadow: cardShadow,
               transform: 'rotate(2.2deg)',
             }}
           >
             {/* Pastel sage stitched SAFE tag hanging over top-right corner */}
             <span
-              className="absolute -right-3 top-6 inline-flex items-center rounded-[7px] px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider"
+              className="absolute -right-3 top-6 inline-flex items-center rounded-[7px] px-2.5 py-1 text-[10.5px] font-bold uppercase leading-none tracking-wider"
               style={{
-                background: '#D8EAE0',
-                color: '#2E5E42',
-                border: '1.6px solid #7BA88C',
-                boxShadow: '2px 2px 0 rgba(43, 42, 36, 0.16)',
+                background: isDark ? '#1F3828' : '#D8EAE0',
+                color: isDark ? '#BCE5C4' : '#2E5E42',
+                border: isDark ? '1.5px solid #6DA67A' : '1.6px solid #7BA88C',
+                boxShadow: isDark ? '0 1px 0 rgba(0, 0, 0, 0.45)' : '2px 2px 0 rgba(43, 42, 36, 0.16)',
                 transform: 'rotate(7deg)',
               }}
             >
@@ -362,7 +369,7 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
                     cy={32}
                     r={ringR}
                     fill="none"
-                    stroke="#E6E0D3"
+                    stroke={isDark ? '#383832' : '#E6E0D3'}
                     strokeWidth={6}
                   />
                   <circle
@@ -370,7 +377,7 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
                     cy={32}
                     r={ringR}
                     fill="none"
-                    stroke="#50805E"
+                    stroke={isDark ? '#84B08B' : '#50805E'}
                     strokeWidth={6}
                     strokeLinecap="round"
                     strokeDasharray={ringC.toFixed(1)}
@@ -380,17 +387,17 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
                 </svg>
                 <span
                   className="serif tabular absolute text-[15px] font-bold leading-none"
-                  style={{ color: '#3F6A4A' }}
+                  style={{ color: isDark ? '#9BC7A1' : '#3F6A4A' }}
                 >
                   82%
                 </span>
               </div>
 
               <div className="min-w-0">
-                <p className="serif text-[19px] font-bold leading-tight" style={{ color: '#2B2A24' }}>
+                <p className="serif text-[19px] font-bold leading-tight" style={{ color: cardInk }}>
                   Attendance
                 </p>
-                <p className="tabular mt-0.5 text-[12.5px] font-semibold" style={{ color: '#6E685C' }}>
+                <p className="tabular mt-0.5 text-[12.5px] font-semibold" style={{ color: cardMuted }}>
                   14 of 17 attended
                 </p>
               </div>
@@ -401,19 +408,19 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
           <div
             className="relative z-20 mr-6 rounded-[16px] p-5 sm:p-6"
             style={{
-              background: '#FBF8F1',
-              border: '2px solid #2B2A24',
-              boxShadow: '6px 6px 0 rgba(16, 26, 20, 0.42)',
+              background: isDark ? '#282824' : '#FBF8F1',
+              border: `2px solid ${cardBorder}`,
+              boxShadow: isDark ? '6px 6px 0 rgba(0, 0, 0, 0.5)' : '6px 6px 0 rgba(16, 26, 20, 0.42)',
             }}
           >
             <h2
               className="serif pb-3 text-[19px] font-bold tracking-tight"
-              style={{ color: '#2B2A24', borderBottom: '1px solid #E5DEC9' }}
+              style={{ color: cardInk, borderBottom: `1px solid ${cardRule}` }}
             >
               Today&apos;s Classes
             </h2>
 
-            <div className="flex flex-col divide-y" style={{ borderColor: '#E5DEC9' }}>
+            <div className="flex flex-col divide-y" style={{ borderColor: cardRule }}>
               {PREVIEW_ROWS.map((row) => {
                 const isP = row.status === 'P';
                 const isA = row.status === 'A';
@@ -422,20 +429,20 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
                     key={row.name}
                     className="flex items-center justify-between gap-3 py-3.5 first:pt-3.5 last:pb-1"
                   >
-                    <p className="truncate text-[13.5px]" style={{ color: '#2B2A24' }}>
+                    <p className="truncate text-[13.5px]" style={{ color: cardInk }}>
                       <span className="font-bold">{row.name}</span>
-                      <span className="tabular font-medium" style={{ color: '#6E685C' }}>
+                      <span className="tabular font-medium" style={{ color: cardMuted }}>
                         {' '}· {row.time}
                       </span>
                     </p>
 
                     {isP ? (
                       <span
-                        className="inline-flex shrink-0 items-center rounded-[6px] px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide whitespace-nowrap"
+                        className="inline-flex shrink-0 items-center rounded-[6px] px-2 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide whitespace-nowrap"
                         style={{
-                          background: '#D8EAE0',
-                          color: '#2E5E42',
-                          border: '1.5px dashed #7BA88C',
+                          background: isDark ? '#1F3828' : '#D8EAE0',
+                          color: isDark ? '#BCE5C4' : '#2E5E42',
+                          border: isDark ? '1.5px solid #6DA67A' : '1.5px dashed #7BA88C',
                           transform: 'rotate(-2deg)',
                         }}
                       >
@@ -443,11 +450,11 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
                       </span>
                     ) : isA ? (
                       <span
-                        className="inline-flex shrink-0 items-center rounded-[6px] px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide whitespace-nowrap"
+                        className="inline-flex shrink-0 items-center rounded-[6px] px-2 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide whitespace-nowrap"
                         style={{
-                          background: '#F7D7D2',
-                          color: '#9E3E2E',
-                          border: '1.5px dashed #D38B7E',
+                          background: isDark ? '#442322' : '#F7D7D2',
+                          color: isDark ? '#F5BDB6' : '#9E3E2E',
+                          border: isDark ? '1.5px solid #C96F66' : '1.5px dashed #D38B7E',
                           transform: 'rotate(2deg)',
                         }}
                       >
@@ -455,11 +462,11 @@ function AppLogin({ signingIn, authError, signInWithGoogle, theme, toggleTheme, 
                       </span>
                     ) : (
                       <span
-                        className="inline-flex shrink-0 items-center rounded-[6px] px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide whitespace-nowrap"
+                        className="inline-flex shrink-0 items-center rounded-[6px] px-2 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide whitespace-nowrap"
                         style={{
-                          background: '#FBEBC6',
-                          color: '#8A5E11',
-                          border: '1.5px dashed #D6B15C',
+                          background: isDark ? '#423519' : '#FBEBC6',
+                          color: isDark ? '#F7DC94' : '#8A5E11',
+                          border: isDark ? '1.5px solid #CFA34B' : '1.5px dashed #D6B15C',
                           transform: 'rotate(-1.5deg)',
                         }}
                       >

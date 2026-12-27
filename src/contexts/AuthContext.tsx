@@ -9,7 +9,7 @@ import {
 } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { useTheme, ThemeMode } from './ThemeContext';
+import { useTheme, ThemeMode, THEME_STORAGE_KEY } from './ThemeContext';
 
 const DEFAULT_TARGET_KEY = 'sam_default_target';
 
@@ -170,8 +170,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               lastSyncedAt: typeof data.lastSyncedAt === 'string' ? data.lastSyncedAt : '',
             });
 
+            // Only apply Firestore theme if the user has no explicit local preference saved
             if (data.theme === 'dark' || data.theme === 'light') {
-              setTheme(data.theme);
+              let hasLocalTheme = false;
+              try {
+                const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+                hasLocalTheme = saved === 'light' || saved === 'dark';
+              } catch {
+                // Ignore storage errors
+              }
+              if (!hasLocalTheme) {
+                setTheme(data.theme);
+              }
             }
           }
         }

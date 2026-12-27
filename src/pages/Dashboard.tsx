@@ -467,36 +467,8 @@ export default function Dashboard() {
     );
   };
 
-  const semesterSelect = hasSemester ? (
-    <select
-      value={activeSemId}
-      onChange={(e) => {
-        setHoveredCell(null);
-        selectSemester(e.target.value);
-      }}
-      aria-label="Semester"
-      className="sk-input max-w-[180px] px-2.5 py-1.5 text-[12.5px] font-bold sm:max-w-[210px]"
-      style={{
-        background: 'var(--sage-bg)',
-        color: 'var(--sage-d)',
-        border: '1.8px solid var(--border)',
-        boxShadow: 'var(--shadow-sm)',
-      }}
-    >
-      {activeSemesters.map((s) => (
-        <option key={s.id} value={s.id}>
-          {s.name}
-        </option>
-      ))}
-    </select>
-  ) : null;
-
   return (
-    <AppShell
-      isDashboard
-      subtitle={todayDisplay}
-      headerRightExtra={semesterSelect}
-    >
+    <AppShell isDashboard subtitle={todayDisplay}>
 
       {/* Compact 3-Step Indicator */}
       {!dataLoading && showSetupSteps && (
@@ -660,11 +632,7 @@ export default function Dashboard() {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    document
-                      .getElementById('todays-tasks')
-                      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                  }
+                  onClick={() => navigate('/calendar')}
                   className="inline-flex flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-bold"
                   style={{
                     background: 'var(--honey-bg)',
@@ -673,9 +641,9 @@ export default function Dashboard() {
                     boxShadow: 'var(--shadow-sm)',
                   }}
                 >
-                  <span className="uppercase tracking-wide">Tasks</span>
+                  <span className="uppercase tracking-wide">Unmarked</span>
                   <b className="serif tabular text-[13.5px] leading-none">
-                    {insights.tasksDone}/{insights.tasksTotal}
+                    {Math.max(0, todaysClasses.length - insights.classesMarked)}/{todaysClasses.length}
                   </b>
                 </button>
               </div>
@@ -754,11 +722,7 @@ export default function Dashboard() {
 
                   <button
                     type="button"
-                    onClick={() =>
-                      document
-                        .getElementById('todays-tasks')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                    }
+                    onClick={() => navigate('/calendar')}
                     className="flex cursor-pointer items-center justify-between rounded-[12px] px-4 py-3 text-left transition-transform hover:-translate-y-0.5"
                     style={{
                       background: 'var(--honey-bg)',
@@ -767,10 +731,10 @@ export default function Dashboard() {
                     }}
                   >
                     <span className="text-[12.5px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--honey-ink)' }}>
-                      Tasks
+                      Unmarked
                     </span>
                     <b className="serif tabular text-[21px] font-bold leading-none" style={{ color: 'var(--honey-ink)' }}>
-                      {insights.tasksDone}/{insights.tasksTotal}
+                      {Math.max(0, todaysClasses.length - insights.classesMarked)}/{todaysClasses.length}
                     </b>
                   </button>
                 </div>

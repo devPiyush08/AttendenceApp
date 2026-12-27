@@ -54,9 +54,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed left-1/2 z-[90] flex items-center gap-3 whitespace-nowrap rounded-[14px] border-2 px-4 py-2.5 text-[13px] font-semibold transition-all duration-200"
+        className="fixed bottom-[calc(104px+env(safe-area-inset-bottom,0px))] left-1/2 z-[90] flex max-w-[calc(100vw-32px)] items-center gap-3 whitespace-nowrap rounded-[14px] border-2 px-4 py-2.5 text-[13px] font-semibold transition-all duration-200 md:bottom-[22px]"
         style={{
-          bottom: 22,
           background: 'var(--ink)',
           color: 'var(--surface)',
           borderColor: 'var(--border)',

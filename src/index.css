@@ -81,35 +81,35 @@ html.dark,
   --ink-soft: #B5AFA3;
   --muted: #A1A79E;
   --ink-muted: #7C8279;
-  --border: #EDE7DC;
-  --border-soft: #3B443F;
-  --border-sketch: rgba(236, 230, 218, 0.15);
+  --border: #A8A296;
+  --border-soft: #434B46;
+  --border-sketch: rgba(236, 230, 218, 0.16);
   --shadow: 3px 3px 0 #0D100F;
   --shadow-sm: 2px 2px 0 #0D100F;
   --frame-shadow: 6px 6px 0 #0D100F;
 
   --sage: #84B08B;
   --sage-bright: #90C89A;
-  --sage-d: #9BC7A1;
-  --sage-bg: rgba(132, 176, 139, 0.22);
-  --sage-soft: rgba(132, 176, 139, 0.17);
-  --terra: #DF826B;
-  --terra-bg: rgba(223, 130, 107, 0.22);
-  --terra-soft: rgba(223, 130, 112, 0.16);
-  --honey: #E6B756;
-  --honey-ink: #E6B756;
-  --honey-bg: rgba(230, 183, 86, 0.22);
-  --honey-soft: rgba(230, 184, 114, 0.18);
-  --slate: #A3A096;
-  --slate-bg: rgba(163, 160, 150, 0.16);
-  --holiday: #8AC4EE;
-  --holiday-bg: rgba(110, 175, 224, 0.34);
+  --sage-d: #BCE5C4;
+  --sage-bg: #1F3828;
+  --sage-soft: rgba(109, 166, 122, 0.22);
+  --terra: #F5BDB6;
+  --terra-bg: #442322;
+  --terra-soft: rgba(201, 111, 102, 0.22);
+  --honey: #CFA34B;
+  --honey-ink: #F7DC94;
+  --honey-bg: #423519;
+  --honey-soft: rgba(207, 163, 75, 0.22);
+  --slate: #E6E0D4;
+  --slate-bg: #2E2E29;
+  --holiday: #CBE8FF;
+  --holiday-bg: #1E3A52;
   --hm-complete: #538B5C;
   --hm-partial: #C9912C;
   --hm-missed: #C0563E;
   --hm-holiday: rgba(74, 137, 184, 0.56);
   --hm-holiday-border: #6DAEE0;
-  --hm-free: #252C28;
+  --hm-free: #2D3530;
   --track: #323A36;
   --cream: #18211D;
   --blush: #E59889;
@@ -234,6 +234,56 @@ html.dark,
   border: 1.2px solid var(--border);
   flex-shrink: 0;
 }
+
+[data-mode="dark"] .sk-sticker {
+  border-width: 1.5px;
+  border-style: solid;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+[data-mode="dark"] .sk-sticker-P { background: #1F3828; color: #BCE5C4; border-color: #6DA67A; }
+[data-mode="dark"] .sk-sticker-A { background: #442322; color: #F5BDB6; border-color: #C96F66; }
+[data-mode="dark"] .sk-sticker-C { background: #2E2E29; color: #E6E0D4; border-color: #7D786E; border-style: solid; }
+[data-mode="dark"] .sk-sticker-U { background: #423519; color: #F7DC94; border-color: #CFA34B; }
+
+[data-mode="dark"] .sk-sticker-hang {
+  background: #2E2E29;
+  color: #E6E0D4;
+  border: 1.5px solid #7D786E;
+  padding: 3px 9px 3px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+[data-mode="dark"] .sk-input option {
+  background: #222825;
+  color: #EDE7DC;
+}
+
+[data-mode="dark"] .sk-holiday-tag {
+  background: #1E3A52 !important;
+  color: #CBE8FF !important;
+  border: 1.5px solid #6BA8D6 !important;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45) !important;
+}
+
+[data-mode="dark"] .sk-mini-tag {
+  border-width: 1.5px;
+  border-style: solid;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+[data-mode="dark"] .sk-mini-P { background: #1F3828; color: #BCE5C4; border-color: #6DA67A; }
+[data-mode="dark"] .sk-mini-A { background: #442322; color: #F5BDB6; border-color: #C96F66; }
+[data-mode="dark"] .sk-mini-C { background: #2E2E29; color: #E6E0D4; border-color: #7D786E; border-style: solid; }
+[data-mode="dark"] .sk-mini-U { background: #423519; color: #F7DC94; border-color: #CFA34B; }
 
 .sk-mini-tag {
   font-size: 9.5px;

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell,
   BookOpen,
   CalendarDays,
   LayoutGrid,
@@ -15,14 +14,10 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
 import {
-  buildRegularSessionKey,
   computeOverallStats,
-  formatTime12h,
   getFirstName,
   getGreetingPhrase,
   getInitials,
-  isCalItemDoneOnDate,
-  isCalItemSkippedOnDate,
   isDateOrDayHoliday,
   toIsoDate,
   toMonDayIndex,
@@ -53,13 +48,16 @@ export function AppShell({
     subjects,
     sessions,
     calItems,
+    activeSemesters,
+    activeSemId,
     activeSemester,
+    selectSemester,
     syncing,
+    syncStatus,
     pendingCount,
     lastSyncedLabel,
     syncNow,
   } = useSketchbookData();
-  const [bellOpen, setBellOpen] = useState(false);
 
   const overall = useMemo(
     () => computeOverallStats(subjects, sessions, defaultTarget),
@@ -68,78 +66,6 @@ export function AppShell({
 
   const todayIso = toIsoDate(new Date());
   const todayDayIdx = toMonDayIndex(new Date());
-
-  const pendingItems = useMemo(() => {
-    const items: { id: string; title: string; detail: string; kind: 'class' | 'task' | 'sync'; to: string }[] = [];
-    const isHolidayToday = isDateOrDayHoliday(calItems, todayIso, todayDayIdx);
-    const matchedSessionIds = new Set<string>();
-
-    if (!isHolidayToday) {
-      for (const subj of subjects) {
-        const todaySlots = (subj.schedule || []).filter((sl) => sl.day === todayDayIdx);
-        for (const slot of todaySlots) {
-          const key = buildRegularSessionKey(subj.id, todayIso, slot.startTime);
-          const sess = sessions.find((s) => s.id === key);
-          if (sess) matchedSessionIds.add(sess.id);
-          if (!sess || sess.status === 'U') {
-            items.push({
-              id: `cls_${key}`,
-              title: `${subj.name} unmarked`,
-              detail: `Today at ${formatTime12h(slot.startTime)}`,
-              kind: 'class',
-              to: '/subjects',
-            });
-          }
-        }
-      }
-    }
-
-    // Include unmarked extra / unscheduled classes logged for today (even on holidays)
-    for (const sess of sessions) {
-      if (sess.date !== todayIso || matchedSessionIds.has(sess.id) || sess.status !== 'U') continue;
-      const subj = subjects.find((s) => s.id === sess.subjectId);
-      items.push({
-        id: `ext_${sess.id}`,
-        title: `${subj?.name || 'Extra class'} unmarked`,
-        detail: `${sess.type === 'extra' ? 'Extra class' : 'Class'} · ${formatTime12h(sess.timeSlot)}`,
-        kind: 'class',
-        to: '/calendar',
-      });
-    }
-
-    for (const task of calItems) {
-      if (
-        task.kind === 'task' &&
-        !isCalItemSkippedOnDate(task, todayIso) &&
-        !isCalItemDoneOnDate(task, todayIso)
-      ) {
-        const isToday =
-          (!task.isTemplate && task.date === todayIso) ||
-          (Boolean(task.isTemplate) && task.day === todayDayIdx);
-        if (isToday) {
-          items.push({
-            id: `task_${task.id}`,
-            title: task.title,
-            detail: `Task due · ${formatTime12h(task.timeSlot)}`,
-            kind: 'task',
-            to: '/calendar',
-          });
-        }
-      }
-    }
-
-    if (pendingCount > 0) {
-      items.push({
-        id: 'sync_wait',
-        title: `${pendingCount} ${pendingCount === 1 ? 'change' : 'changes'} waiting to sync`,
-        detail: `Last synced ${lastSyncedLabel}`,
-        kind: 'sync',
-        to: '/profile',
-      });
-    }
-
-    return items.slice(0, 8);
-  }, [subjects, sessions, calItems, todayDayIdx, todayIso, pendingCount, lastSyncedLabel]);
 
   // Foreground daily reminder notification check (skips holidays with zero scheduled items)
   useEffect(() => {
@@ -216,11 +142,35 @@ export function AppShell({
     return location.pathname.startsWith(to);
   };
 
-  const syncSubText = syncing
-    ? 'Syncing…'
-    : pendingCount > 0
-    ? `${pendingCount} waiting`
-    : 'Synced';
+  const syncSubText =
+    syncStatus === 'offline'
+      ? 'Offline'
+      : syncStatus === 'syncing'
+      ? 'Syncing…'
+      : syncStatus === 'unsynced'
+      ? pendingCount > 0
+        ? `${pendingCount} waiting`
+        : 'Unsynced'
+      : 'Synced';
+
+  const syncBtnStyle: React.CSSProperties =
+    syncStatus === 'offline'
+      ? {
+          background: 'var(--slate-bg)',
+          color: 'var(--slate)',
+          border: '2px solid var(--border)',
+        }
+      : syncStatus === 'synced'
+      ? {
+          background: 'var(--sage-bg)',
+          color: 'var(--sage-d)',
+          border: '2px solid var(--sage-d)',
+        }
+      : {
+          background: 'var(--honey)',
+          color: '#2B2A24',
+          border: '2px solid var(--border)',
+        };
 
   return (
     <div className="flex min-h-screen w-full" style={{ color: 'var(--ink)' }}>
@@ -280,19 +230,17 @@ export function AppShell({
           );
         })}
 
-        {/* Floating Round Honey Sync Button */}
+        {/* Floating Round Sync Button */}
         <button
           type="button"
           onClick={() => syncNow()}
           title={syncSubText}
-          aria-label="Sync attendance now"
-          className={`my-2 grid h-12 w-12 cursor-pointer place-items-center rounded-full transition-transform active:translate-x-[1px] active:translate-y-[1px] ${
+          aria-label={`Sync status: ${syncSubText}`}
+          className={`my-2 grid h-12 w-12 cursor-pointer place-items-center rounded-full transition-colors active:translate-x-[1px] active:translate-y-[1px] ${
             syncing ? 'sk-spin' : ''
           }`}
           style={{
-            background: 'var(--honey)',
-            color: '#2B2A24',
-            border: '2px solid var(--border)',
+            ...syncBtnStyle,
             boxShadow: 'var(--shadow-sm)',
           }}
         >
@@ -325,60 +273,130 @@ export function AppShell({
           className="mt-auto text-center text-[9.5px] font-bold leading-tight"
           style={{ color: 'var(--muted)' }}
         >
-          {pendingCount > 0 ? `${pendingCount} wait` : 'Synced'}
+          {syncStatus === 'offline'
+            ? 'Offline'
+            : syncStatus === 'syncing'
+            ? 'Sync…'
+            : pendingCount > 0
+            ? `${pendingCount} wait`
+            : 'Synced'}
         </div>
       </aside>
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="relative mx-auto flex w-full max-w-[1140px] items-center justify-between gap-3 px-4 pb-2.5 pt-3.5 md:px-8 md:pt-4">
-          <div className="min-w-0">
-            {isDashboard ? (
-              <h1 className="cursive truncate text-[30px] leading-[1.06] md:text-[34px]">
-                {getGreetingPhrase()}, {firstName}
-              </h1>
-            ) : (
-              <h1 className="serif truncate text-[21px] leading-[1.12] md:text-[24px]">{title}</h1>
-            )}
-            <p className="mt-0.5 truncate text-[11.5px]" style={{ color: 'var(--muted)' }}>
-              {subtitle ||
-                `${activeSemester ? `${activeSemester.name} · ` : ''}Last synced ${lastSyncedLabel}`}
-            </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {headerRightExtra}
-            <MascotMoodBadge
-              percentage={overall.percentage}
-              hasData={overall.hasData}
-              target={defaultTarget}
-            />
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="grid h-9 w-9 cursor-pointer place-items-center rounded-full transition-transform active:translate-x-[1px] active:translate-y-[1px]"
-              style={{
-                background: 'var(--surface)',
-                border: '2px solid var(--border)',
-                boxShadow: 'var(--shadow-sm)',
-                color: 'var(--ink)',
-              }}
-            >
-              {theme === 'dark' ? (
-                <Sun className="h-[17px] w-[17px]" />
+        <header className="relative mx-auto flex w-full max-w-[1140px] flex-col gap-2 px-4 pb-2.5 pt-3.5 md:flex-row md:items-center md:justify-between md:gap-3 md:px-8 md:pb-2.5 md:pt-4">
+          <div className="flex w-full items-start justify-between gap-2 md:w-auto md:flex-1 md:items-center">
+            <div className="min-w-0">
+              {isDashboard ? (
+                <h1 className="cursive text-[28px] leading-[1.1] md:truncate md:text-[34px] md:leading-[1.06]">
+                  {getGreetingPhrase()}, {firstName}
+                </h1>
               ) : (
-                <Moon className="h-[17px] w-[17px]" />
+                <h1 className="serif truncate text-[21px] leading-[1.12] md:text-[24px]">{title}</h1>
               )}
-            </button>
+              <p className="mt-0.5 truncate text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                {subtitle ||
+                  `${activeSemester ? `${activeSemester.name} · ` : ''}Last synced ${lastSyncedLabel}`}
+              </p>
+            </div>
 
-            <div className="relative">
+            {/* Compact mobile-only utility group aligned directly opposite the greeting */}
+            <div className="flex shrink-0 items-center gap-1.5 pt-0.5 md:hidden">
+              {activeSemesters.length > 0 && (
+                <select
+                  value={activeSemId}
+                  onChange={(e) => selectSemester(e.target.value)}
+                  aria-label="Semester"
+                  className="sk-input max-w-[104px] cursor-pointer truncate px-1.5 py-1 text-[11.5px] font-bold"
+                  style={{
+                    background: 'var(--sage-bg)',
+                    color: 'var(--sage-d)',
+                    border: '1.6px solid var(--border)',
+                    boxShadow: 'var(--shadow-sm)',
+                  }}
+                >
+                  {activeSemesters.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <button
                 type="button"
-                onClick={() => setBellOpen((o) => !o)}
-                aria-label="Reminders and notifications"
-                className="relative grid h-9 w-9 cursor-pointer place-items-center rounded-full transition-transform active:translate-x-[1px] active:translate-y-[1px]"
+                onClick={toggleTheme}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                className="grid h-8 w-8 cursor-pointer place-items-center rounded-full transition-transform active:translate-x-[1px] active:translate-y-[1px]"
+                style={{
+                  background: 'var(--surface)',
+                  border: '1.8px solid var(--border)',
+                  boxShadow: 'var(--shadow-sm)',
+                  color: 'var(--ink)',
+                }}
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-[15px] w-[15px]" />
+                ) : (
+                  <Moon className="h-[15px] w-[15px]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate('/profile')}
+                aria-label="Open profile settings"
+                className="serif grid h-8 w-8 cursor-pointer place-items-center rounded-full text-[12px] font-bold transition-transform active:translate-x-[1px] active:translate-y-[1px]"
+                style={{
+                  background: 'var(--honey-bg)',
+                  color: theme === 'dark' ? 'var(--honey-ink)' : '#2B2A24',
+                  border: '1.8px solid var(--border)',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              >
+                {initials}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex w-full items-center justify-between gap-2 empty:hidden md:w-auto md:shrink-0 md:justify-end">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {headerRightExtra}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+              <MascotMoodBadge
+                percentage={overall.percentage}
+                hasData={overall.hasData}
+                target={defaultTarget}
+              />
+
+              {activeSemesters.length > 0 && (
+                <select
+                  value={activeSemId}
+                  onChange={(e) => selectSemester(e.target.value)}
+                  aria-label="Semester"
+                  className="sk-input hidden max-w-[170px] cursor-pointer truncate px-2.5 py-1.5 text-[12.5px] font-bold md:block"
+                  style={{
+                    background: 'var(--sage-bg)',
+                    color: 'var(--sage-d)',
+                    border: '1.8px solid var(--border)',
+                    boxShadow: 'var(--shadow-sm)',
+                  }}
+                >
+                  {activeSemesters.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                className="hidden h-9 w-9 cursor-pointer place-items-center rounded-full transition-transform active:translate-x-[1px] active:translate-y-[1px] md:grid"
                 style={{
                   background: 'var(--surface)',
                   border: '2px solid var(--border)',
@@ -386,98 +404,28 @@ export function AppShell({
                   color: 'var(--ink)',
                 }}
               >
-                <Bell className="h-[17px] w-[17px]" />
-                {pendingItems.length > 0 && (
-                  <span
-                    className="absolute right-[6px] top-[6px] h-[7px] w-[7px] rounded-full"
-                    style={{
-                      background: 'var(--terra)',
-                      border: '1px solid var(--surface)',
-                    }}
-                  />
+                {theme === 'dark' ? (
+                  <Sun className="h-[17px] w-[17px]" />
+                ) : (
+                  <Moon className="h-[17px] w-[17px]" />
                 )}
               </button>
 
-              {bellOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setBellOpen(false)}
-                    aria-hidden="true"
-                  />
-                  <div
-                    className="absolute right-0 top-12 z-40 w-[275px] rounded-[14px] p-3"
-                    style={{
-                      background: 'var(--surface)',
-                      border: '2px solid var(--border)',
-                      boxShadow: 'var(--shadow)',
-                    }}
-                  >
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="serif text-[14px]">Reminders</span>
-                      <span className="text-[11px] font-bold" style={{ color: 'var(--muted)' }}>
-                        {pendingItems.length} open
-                      </span>
-                    </div>
-                    {pendingItems.length === 0 ? (
-                      <p className="py-3 text-center text-[12px]" style={{ color: 'var(--muted)' }}>
-                        All caught up! Nothing pending today.
-                      </p>
-                    ) : (
-                      <div className="flex flex-col">
-                        {pendingItems.map((item, idx) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setBellOpen(false);
-                              navigate(item.to);
-                            }}
-                            className="flex cursor-pointer items-start gap-2.5 py-2 text-left transition-opacity hover:opacity-80"
-                            style={{
-                              borderTop: idx === 0 ? 'none' : '1px dashed var(--border-soft)',
-                            }}
-                          >
-                            <span
-                              className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
-                              style={{
-                                background:
-                                  item.kind === 'class'
-                                    ? 'var(--terra)'
-                                    : item.kind === 'task'
-                                    ? 'var(--honey)'
-                                    : 'var(--sage)',
-                              }}
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-[12.5px] font-bold">{item.title}</div>
-                              <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                                {item.detail}
-                              </div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+              <button
+                type="button"
+                onClick={() => navigate('/profile')}
+                aria-label="Open profile settings"
+                className="serif hidden h-9 w-9 cursor-pointer place-items-center rounded-full text-[13px] font-bold transition-transform active:translate-x-[1px] active:translate-y-[1px] md:grid"
+                style={{
+                  background: 'var(--honey-bg)',
+                  color: theme === 'dark' ? 'var(--honey-ink)' : '#2B2A24',
+                  border: '2px solid var(--border)',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              >
+                {initials}
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => navigate('/profile')}
-              aria-label="Open profile settings"
-              className="serif grid h-9 w-9 cursor-pointer place-items-center rounded-full text-[13px] font-bold transition-transform active:translate-x-[1px] active:translate-y-[1px]"
-              style={{
-                background: 'var(--honey-bg)',
-                color: '#2B2A24',
-                border: '2px solid var(--border)',
-                boxShadow: 'var(--shadow-sm)',
-              }}
-            >
-              {initials}
-            </button>
           </div>
         </header>
 
@@ -516,14 +464,12 @@ export function AppShell({
           <button
             type="button"
             onClick={() => syncNow()}
-            aria-label="Sync now"
-            className={`absolute -top-[22px] left-1/2 grid h-[56px] w-[56px] -translate-x-1/2 cursor-pointer place-items-center rounded-full transition-transform active:translate-y-[1px] ${
+            aria-label={`Sync status: ${syncSubText}`}
+            className={`absolute -top-[22px] left-1/2 grid h-[56px] w-[56px] -translate-x-1/2 cursor-pointer place-items-center rounded-full transition-colors active:translate-y-[1px] ${
               syncing ? 'sk-spin' : ''
             }`}
             style={{
-              background: 'var(--honey)',
-              color: '#2B2A24',
-              border: '2px solid var(--border)',
+              ...syncBtnStyle,
               boxShadow: 'var(--shadow)',
             }}
           >

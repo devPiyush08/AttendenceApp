@@ -1,37 +1,40 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bell, ChevronLeft, ChevronRight, Edit3, Sun, Trash2 } from 'lucide-react';
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Edit3, Sun, Trash2 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { InfoButton, spawnSparkles, StickerTag } from '../components/SketchbookPrimitives';
 import { SessionDialog } from '../components/SessionDialog';
 import { CalItemDialog } from '../components/CalItemDialog';
 import { DayEditorSubjectDialog } from '../components/DayEditorSubjectDialog';
+import { MonthPickerPopover } from '../components/MonthPickerPopover';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
 import {
-  addDays,
+  formatMonthHeading,
+  getWeekDays,
+  parseIsoDate,
+  shiftWeek,
+  toIsoDate,
+  toMonDayIndex,
+} from '../lib/calendarDate';
+import {
   buildRegularSessionKey,
   CalItem,
   computeSubjectStats,
   DAYS,
   formatDayDateLabel,
-  formatMonthHeading,
   formatPct,
   formatTime12h,
-  getWeekDates,
   isCalItemDoneOnDate,
   isCalItemSkippedOnDate,
   isDateOrDayHoliday,
   isWorkingDayOverride,
   MAX_SEMESTER_NAME_LEN,
   normalizeCourseCode,
-  parseIsoDate,
   Session,
   SessionStatus,
   statusTextColor,
-  toIsoDate,
-  toMonDayIndex,
   WORKING_DAY_OVERRIDE_SUBTITLE,
 } from '../lib/sketchbook';
 
@@ -154,13 +157,42 @@ export default function Calendar() {
     };
   }, [today]);
 
-  const weekDates = useMemo(() => getWeekDates(anchorDate), [anchorDate]);
-  const selectedDateIso = toIsoDate(weekDates[selectedDay]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const monthTriggerRef = useRef<HTMLButtonElement>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const weekDates = useMemo(() => getWeekDays(anchorDate), [anchorDate]);
+  const selectedDateObj = weekDates[selectedDay];
+  const selectedDateIso = toIsoDate(selectedDateObj);
   const monthHeading = useMemo(() => formatMonthHeading(weekDates), [weekDates]);
   const isCurrentWeek = useMemo(
     () => weekDates.some((d) => toIsoDate(d) === todayIso),
     [weekDates, todayIso]
   );
+
+  const handleSelectPickerDate = (date: Date) => {
+    setAnchorDate(date);
+    setSelectedDay(toMonDayIndex(date));
+  };
+
+  const handleWeekTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (mode !== 'date' || e.touches.length !== 1) return;
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleWeekTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (mode !== 'date' || !touchStartRef.current || e.changedTouches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const deltaX = e.changedTouches[0].clientX - touchStartRef.current.x;
+    const deltaY = e.changedTouches[0].clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+
+    if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) >= 44) {
+      setAnchorDate((d) => shiftWeek(d, deltaX < 0 ? 1 : -1));
+    }
+  };
 
   const openSubjectFromCalendar = (subjectId: string) => {
     navigate(`/subject/${subjectId}`, {
@@ -408,20 +440,48 @@ export default function Calendar() {
           : `Weekly template · Every ${DAYS[selectedDay]}`
       }
     >
-      {/* Big Bold Month Heading + Current Semester Switcher */}
+      {/* Big Bold Month Heading (clickable Quick Jump in Date mode) + Current Semester Switcher */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="serif text-[25px] font-bold leading-none tracking-tight sm:text-[29px]">
-            {monthHeading}
-          </h2>
+        <div className="relative flex flex-wrap items-center gap-2.5">
+          {mode === 'date' ? (
+            <>
+              <button
+                ref={monthTriggerRef}
+                type="button"
+                onClick={() => setPickerOpen((o) => !o)}
+                aria-expanded={pickerOpen}
+                aria-haspopup="dialog"
+                className="group inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] py-0.5 pr-1 text-left transition-colors hover:opacity-85"
+              >
+                <h2 className="serif text-[25px] font-bold leading-none tracking-tight sm:text-[29px]">
+                  {monthHeading}
+                </h2>
+                <ChevronDown
+                  className="h-5 w-5 shrink-0 transition-transform duration-150"
+                  style={{
+                    color: 'var(--muted)',
+                    transform: pickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                  }}
+                />
+              </button>
+              <MonthPickerPopover
+                open={pickerOpen}
+                selectedDate={selectedDateObj}
+                today={today}
+                onSelectDate={handleSelectPickerDate}
+                onClose={() => setPickerOpen(false)}
+                anchorRef={monthTriggerRef}
+              />
+            </>
+          ) : (
+            <h2 className="serif text-[25px] font-bold leading-none tracking-tight sm:text-[29px]">
+              {monthHeading}
+            </h2>
+          )}
           {mode === 'date' && !isCurrentWeek && (
             <button
               type="button"
-              onClick={() => {
-                const now = new Date();
-                setAnchorDate(now);
-                setSelectedDay(toMonDayIndex(now));
-              }}
+              onClick={() => handleSelectPickerDate(new Date())}
               className="sk-btn px-2.5 py-1 text-[11px]"
               style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
             >
@@ -528,20 +588,24 @@ export default function Calendar() {
         </button>
       </div>
 
-      {/* Week Navigation + Day Strip */}
+      {/* Week Navigation + Equal-Width 7-Day Strip (swipeable on mobile, arrows on md+) */}
       <div className="mb-3 flex items-center gap-1.5">
         {mode === 'date' && (
           <button
             type="button"
-            onClick={() => setAnchorDate((d) => addDays(d, -7))}
+            onClick={() => setAnchorDate((d) => shiftWeek(d, -1))}
             aria-label="Previous week"
-            className="sk-btn grid h-11 w-8 shrink-0 place-items-center"
+            className="sk-btn hidden h-11 w-8 shrink-0 place-items-center md:grid"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
         )}
 
-        <div className="flex flex-1 gap-1.5 overflow-x-auto pb-1 pt-3">
+        <div
+          className="grid flex-1 grid-cols-7 gap-1 pb-1 pt-3 md:gap-1.5"
+          onTouchStart={handleWeekTouchStart}
+          onTouchEnd={handleWeekTouchEnd}
+        >
           {DAYS.map((label, idx) => {
             const active = selectedDay === idx;
             const dateIso = toIsoDate(weekDates[idx]);
@@ -589,7 +653,7 @@ export default function Calendar() {
                 onClick={() => setSelectedDay(idx)}
                 aria-current={dayIsToday ? 'date' : undefined}
                 title={dayIsToday ? (dayIsHoliday ? 'Today · Holiday' : 'Today') : dayIsHoliday ? 'Holiday' : undefined}
-                className="relative min-w-[44px] flex-1 cursor-pointer rounded-[12px] py-2 text-center text-[10.5px] font-bold transition-all"
+                className="relative min-w-0 cursor-pointer rounded-[11px] px-0.5 py-2 text-center text-[10px] font-bold transition-all md:rounded-[12px] md:px-1 md:text-[10.5px]"
                 style={{
                   background: pillBg,
                   color: pillLabelColor,
@@ -599,7 +663,7 @@ export default function Calendar() {
               >
                 {dayIsHoliday && (
                   <span
-                    className="sk-sticker-hang pointer-events-none absolute -top-2.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap !px-1.5 !py-[1px] !text-[7.5px]"
+                    className="sk-sticker-hang pointer-events-none absolute -top-2.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap !px-1 !py-[1px] !text-[6.5px] md:!px-1.5 md:!text-[7.5px]"
                     style={{
                       background: 'var(--holiday-bg)',
                       color: 'var(--holiday)',
@@ -609,10 +673,10 @@ export default function Calendar() {
                     Holiday
                   </span>
                 )}
-                <span>{label}</span>
+                <span className="block truncate">{label}</span>
                 {mode === 'date' && (
                   <b
-                    className="serif mt-0.5 block text-[14.5px] leading-tight"
+                    className="serif mt-0.5 block text-[13.5px] leading-tight md:text-[14.5px]"
                     style={{ color: pillDateColor }}
                   >
                     {weekDates[idx].getDate()}
@@ -643,9 +707,9 @@ export default function Calendar() {
         {mode === 'date' && (
           <button
             type="button"
-            onClick={() => setAnchorDate((d) => addDays(d, 7))}
+            onClick={() => setAnchorDate((d) => shiftWeek(d, 1))}
             aria-label="Next week"
-            className="sk-btn grid h-11 w-8 shrink-0 place-items-center"
+            className="sk-btn hidden h-11 w-8 shrink-0 place-items-center md:grid"
           >
             <ChevronRight className="h-4 w-4" />
           </button>

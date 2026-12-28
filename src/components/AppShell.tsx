@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -22,6 +22,7 @@ import {
   toIsoDate,
   toMonDayIndex,
 } from '../lib/sketchbook';
+import { isNativeApp } from '../lib/platform';
 import { MascotMoodBadge } from './SketchbookPrimitives';
 
 interface AppShellProps {
@@ -71,7 +72,7 @@ export function AppShell({
 
   // Foreground daily reminder notification check (skips holidays with zero scheduled items)
   useEffect(() => {
-    if (!profile.dailyReminder) return;
+    if (isNativeApp() || !profile.dailyReminder) return;
     const targetTime = profile.reminderTime || '20:00';
     const storageKey = `sam_reminded_${todayIso}_${targetTime}`;
 

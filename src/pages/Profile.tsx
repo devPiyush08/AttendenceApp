@@ -845,6 +845,9 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                           reminderTime: val,
                           reminderSetupDone: true,
                         });
+                        if (profile.dailyReminder) {
+                          await scheduleDailyReminder(val, true, reminderMode);
+                        }
                         showToast({
                           message: `Reminder updated to ${formatTime12h(val)}`,
                         });

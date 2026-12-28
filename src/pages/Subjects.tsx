@@ -18,7 +18,6 @@ import {
   computeSubjectStats,
   DAYS,
   formatPct,
-  formatTime12h,
   SessionStatus,
   toIsoDate,
   toMonDayIndex,
@@ -111,7 +110,7 @@ export default function Subjects() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
   const filterRef = useRef<HTMLDivElement | null>(null);
-  const [selectedSlotBySubject, setSelectedSlotBySubject] = useState<Record<string, string>>({});
+  const [selectedSlotBySubject] = useState<Record<string, string>>({});
   const [addOpen, setAddOpen] = useState(false);
   const [logDialog, setLogDialog] = useState<{
     subjectId: string;
@@ -148,15 +147,6 @@ export default function Subjects() {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
-      }),
-    [today]
-  );
-  const todayShortLabel = useMemo(
-    () =>
-      today.toLocaleDateString('en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
       }),
     [today]
   );

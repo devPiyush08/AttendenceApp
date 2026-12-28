@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Check, Edit3, Flame, Plus, Trash2 } from 'lucide-react';
+import { Bell, Check, Edit3, Plus, Trash2 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import {
   CornerPlaneDoodle,
-  CornerSparkleDoodle,
   InfoButton,
 } from '../components/SketchbookPrimitives';
 import { SubjectDialog } from '../components/SubjectDialog';

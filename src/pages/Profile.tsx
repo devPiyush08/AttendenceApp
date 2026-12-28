@@ -7,15 +7,19 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   LogOut,
   MoreVertical,
   Palette,
   Play,
   Plus,
   RefreshCw,
+  Star,
   Upload,
   User,
 } from 'lucide-react';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import { AppShell } from '../components/AppShell';
 import { InfoButton } from '../components/SketchbookPrimitives';
 import {
@@ -1093,6 +1097,12 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
             )}
           </section>
         )}
+
+        <AboutSupportCard
+          user={user}
+          displayName={profile.fullName || user?.displayName || ''}
+          showToast={showToast}
+        />
       </div>
 
       {/* Add Semester Modal */}
@@ -1298,5 +1308,187 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
         </DialogContent>
       </Dialog>
     </AppShell>
+  );
+}
+
+function AboutSupportCard({
+  user,
+  displayName,
+  showToast,
+}: {
+  user: { uid: string; email?: string | null } | null;
+  displayName: string;
+  showToast: (opts: { message: string }) => void;
+}) {
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [rating, setRating] = useState(0);
+  const [message, setMessage] = useState('');
+  const [existingCreatedAt, setExistingCreatedAt] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem('openRateUsAfterLogin') === '1') {
+        window.sessionStorage.removeItem('openRateUsAfterLogin');
+        setFeedbackOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!feedbackOpen || !user) return;
+    let cancelled = false;
+    getDoc(doc(db, 'reviews', user.uid))
+      .then((snap) => {
+        if (cancelled || !snap.exists()) return;
+        const data = snap.data() as { rating?: number; message?: string; createdAt?: string };
+        if (typeof data.rating === 'number' && data.rating >= 1 && data.rating <= 5) {
+          setRating(data.rating);
+        }
+        if (typeof data.message === 'string') {
+          setMessage(data.message);
+        }
+        if (typeof data.createdAt === 'string') {
+          setExistingCreatedAt(data.createdAt);
+        }
+      })
+      .catch(() => {
+        // Ignore offline/read errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [feedbackOpen, user]);
+
+  const handleSubmitFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (rating < 1 || rating > 5) {
+      showToast({ message: 'Please pick a star rating first' });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await setDoc(doc(db, 'reviews', user.uid), {
+        rating,
+        message: message.trim().slice(0, 500),
+        uid: user.uid,
+        displayName: displayName || user.email || 'Anonymous',
+        createdAt: existingCreatedAt || nowIso,
+        updatedAt: nowIso,
+      });
+      setExistingCreatedAt(existingCreatedAt || nowIso);
+      setFeedbackOpen(false);
+      showToast({ message: 'Thanks for your feedback!' });
+    } catch {
+      showToast({ message: 'Could not save feedback right now' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <>
+      <section className="sk-card flex flex-col">
+        <h2 className="serif mb-1 text-[17px]">About &amp; Support</h2>
+
+        <div className="flex items-center justify-between gap-3 py-2.5">
+          <div>
+            <div className="text-[13.5px] font-bold">Rate us &amp; Feedback</div>
+            <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+              Share a quick rating or suggestion
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedbackOpen(true)}
+            className="sk-btn inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px]"
+          >
+            <Star className="h-3.5 w-3.5" style={{ color: 'var(--honey)' }} />
+            Rate us &amp; Feedback
+          </button>
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-3 py-2.5"
+          style={{ borderTop: '1px dashed var(--border-soft)' }}
+        >
+          <div>
+            <div className="text-[13.5px] font-bold">Star on GitHub</div>
+            <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+              devPiyush08/AttendenceApp
+            </p>
+          </div>
+          <a
+            href="https://github.com/devPiyush08/AttendenceApp"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="sk-btn inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px] no-underline"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            GitHub
+          </a>
+        </div>
+      </section>
+
+      <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle className="serif text-[19px]">Rate us &amp; Feedback</DialogTitle>
+            <DialogDescription>
+              Tap a star and optionally leave a short note.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSubmitFeedback} className="mt-3 flex flex-col gap-3">
+            <div className="flex items-center justify-center gap-2 py-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setRating(n)}
+                  aria-label={`Rate ${n} ${n === 1 ? 'star' : 'stars'}`}
+                  className="cursor-pointer border-0 bg-transparent p-1 transition-transform active:scale-90"
+                >
+                  <Star
+                    className="h-7 w-7"
+                    style={{
+                      color: n <= rating ? 'var(--honey)' : 'var(--border-soft)',
+                      fill: n <= rating ? 'var(--honey)' : 'transparent',
+                    }}
+                  />
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              maxLength={500}
+              rows={3}
+              placeholder="Optional review or suggestion…"
+              className="sk-input w-full resize-none px-3 py-2 text-[13px]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFeedbackOpen(false)}
+                className="sk-btn px-4 py-2 text-[12.5px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || rating < 1}
+                className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]"
+              >
+                {submitting ? 'Saving…' : 'Submit'}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

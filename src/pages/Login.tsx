@@ -1,13 +1,221 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { Check, Moon, Sun, CalendarDays, Flame, Target, Download, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Check, Moon, Sun, CalendarDays, Flame, Target, Download, ArrowRight, ArrowLeft, Star, ExternalLink } from 'lucide-react';
+import { collection, getDocs, orderBy, query } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
+import { db } from '../lib/firebase';
 import { isAppPlatform } from '../lib/platform';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog';
 
 /** Set this URL once the Android APK or Play Store listing is live. */
 const APP_DOWNLOAD_URL = '';
+/** Live Version 1 URL. */
+const V1_URL = 'https://attendence-app-v1.vercel.app';
+
+interface PublicReview {
+  id: string;
+  rating: number;
+  message?: string;
+  displayName?: string;
+  createdAt?: string;
+}
+
+function ReviewsSection() {
+  const [reviews, setReviews] = useState<PublicReview[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  useEffect(() => {
+    getDocs(query(collection(db, 'reviews'), orderBy('createdAt', 'desc')))
+      .then((snap) => {
+        const list: PublicReview[] = snap.docs
+          .map((d) => {
+            const data = d.data() as Partial<PublicReview>;
+            return {
+              id: d.id,
+              rating: typeof data.rating === 'number' ? data.rating : 0,
+              message: typeof data.message === 'string' ? data.message : '',
+              displayName:
+                typeof data.displayName === 'string' && data.displayName.trim()
+                  ? data.displayName.trim()
+                  : 'Student',
+              createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
+            };
+          })
+          .filter((r) => r.rating >= 1 && r.rating <= 5);
+        setReviews(list);
+      })
+      .catch(() => {
+        // Offline or permission error: keep compact header row cleanly
+      });
+  }, []);
+
+  const avgValue =
+    reviews.length > 0
+      ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+      : 0;
+  const avgRating = reviews.length > 0 ? avgValue.toFixed(1) : null;
+  const filledStars = Math.round(avgValue);
+  const distribution = [5, 4, 3, 2, 1].map((star) => {
+    const count = reviews.filter((r) => r.rating === star).length;
+    const pct = reviews.length > 0 ? (count / reviews.length) * 100 : 0;
+    return { star, count, pct };
+  });
+  const previewReviews = reviews.slice(0, 3);
+
+  const renderCard = (review: PublicReview, inModal = false) => (
+    <article
+      key={review.id}
+      className={inModal ? 'flex flex-col gap-2 rounded-[12px] p-4' : 'sk-card flex flex-col gap-2 p-5'}
+      style={
+        inModal
+          ? {
+              background: 'var(--surface-2)',
+              border: '1.5px solid var(--border)',
+              boxShadow: 'var(--shadow-sm)',
+            }
+          : undefined
+      }
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="serif truncate text-[14.5px] font-bold" style={{ color: 'var(--ink)' }}>
+          {review.displayName || 'Student'}
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-0.5" aria-label={`${review.rating} out of 5 stars`}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <Star
+              key={n}
+              className="h-3.5 w-3.5"
+              style={{
+                color: n <= review.rating ? 'var(--honey)' : 'var(--border-soft)',
+                fill: n <= review.rating ? 'var(--honey)' : 'transparent',
+              }}
+            />
+          ))}
+        </span>
+      </div>
+      {review.message ? (
+        <p className="text-[13px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+          {review.message}
+        </p>
+      ) : (
+        <p className="text-[12px] italic" style={{ color: 'var(--muted)' }}>
+          Rated {review.rating}/5
+        </p>
+      )}
+    </article>
+  );
+
+  return (
+    <section className="flex flex-col gap-4 pt-1">
+      <div className="sk-card p-4 sm:p-5">
+        <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-[auto_1fr_auto] md:gap-7">
+          {/* Left column: Score */}
+          <div className="flex flex-col items-start gap-1">
+            <h2 className="serif text-[16px] font-bold leading-none" style={{ color: 'var(--ink)' }}>
+              Reviews
+            </h2>
+            <div className="serif tabular mt-1 text-[34px] font-bold leading-none" style={{ color: 'var(--ink)' }}>
+              {avgRating ?? '—'}
+            </div>
+            <div className="flex items-center gap-0.5" aria-label={avgRating ? `${avgRating} out of 5 stars` : 'No ratings yet'}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star
+                  key={n}
+                  className="h-3.5 w-3.5"
+                  style={{
+                    color: n <= filledStars ? 'var(--honey)' : 'var(--border-soft)',
+                    fill: n <= filledStars ? 'var(--honey)' : 'transparent',
+                  }}
+                />
+              ))}
+            </div>
+            <span className="tabular text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>
+              {reviews.length === 0
+                ? 'No reviews yet'
+                : `${reviews.length} ${reviews.length === 1 ? 'review' : 'reviews'}`}
+            </span>
+          </div>
+
+          {/* Middle column: 5★–1★ Distribution Bars */}
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {distribution.map(({ star, count, pct }) => (
+              <div key={star} className="flex items-center gap-2 text-[11px] font-bold">
+                <span className="tabular w-[22px] shrink-0 text-right" style={{ color: 'var(--muted)' }}>
+                  {star}★
+                </span>
+                <div
+                  className="h-[8px] flex-1 overflow-hidden rounded-full"
+                  style={{
+                    background: 'var(--surface-2)',
+                    border: '1px solid var(--border-soft)',
+                  }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${pct}%`,
+                      background: 'var(--honey)',
+                    }}
+                  />
+                </div>
+                <span className="tabular w-[18px] shrink-0 text-right" style={{ color: 'var(--muted)' }}>
+                  {count}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* Right column: Read-only hint */}
+          <div className="flex flex-col items-start gap-1.5 md:items-end">
+            <span className="text-[12px] font-medium md:text-right" style={{ color: 'var(--muted)' }}>
+              Rate us from Profile after signing in
+            </span>
+            {reviews.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setModalOpen(true)}
+                className="cursor-pointer border-0 bg-transparent px-0 text-[12px] font-bold"
+                style={{ color: 'var(--sage-d)' }}
+              >
+                View more
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {reviews.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5">
+          {previewReviews.map((r) => renderCard(r, false))}
+        </div>
+      )}
+
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle className="serif text-[20px]">All Reviews</DialogTitle>
+            <DialogDescription>
+              {avgRating
+                ? `Average ★ ${avgRating} from ${reviews.length} ${reviews.length === 1 ? 'review' : 'reviews'}`
+                : 'Student feedback'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-2 flex max-h-[60vh] flex-col gap-2.5 overflow-y-auto pr-1">
+            {reviews.map((r) => renderCard(r, true))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
 
 type HmCell = 'complete' | 'partial' | 'missed' | 'holiday' | 'free' | 'empty';
 
@@ -492,7 +700,12 @@ interface WebLandingProps {
 }
 
 /** Desktop/web main landing page before signing in. */
-function WebLanding({ theme, toggleTheme, onContinueOnWeb, onDownloadApp }: WebLandingProps) {
+function WebLanding({
+  theme,
+  toggleTheme,
+  onContinueOnWeb,
+  onDownloadApp,
+}: WebLandingProps) {
   const ringRadius = 28;
   const ringCirc = 2 * Math.PI * ringRadius;
   const previewPct = 82.4;
@@ -557,11 +770,11 @@ function WebLanding({ theme, toggleTheme, onContinueOnWeb, onDownloadApp }: WebL
             </p>
 
             <div className="mt-7 flex w-full max-w-[420px] flex-col items-start gap-2.5">
-              <div className="flex w-full flex-col gap-2.5 sm:flex-row">
+              <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <button
                   type="button"
                   onClick={onContinueOnWeb}
-                  className="sk-btn sk-btn-sage flex h-12 flex-1 items-center justify-center gap-2 rounded-[13px] px-5 text-[14px] font-bold whitespace-nowrap"
+                  className="sk-btn sk-btn-sage flex h-12 w-full items-center justify-center gap-2 rounded-[13px] px-4 text-[14px] font-bold whitespace-nowrap"
                 >
                   <span>Continue on Web</span>
                   <ArrowRight className="h-[16px] w-[16px]" />
@@ -570,7 +783,7 @@ function WebLanding({ theme, toggleTheme, onContinueOnWeb, onDownloadApp }: WebL
                 <button
                   type="button"
                   onClick={onDownloadApp}
-                  className="sk-btn flex h-12 flex-1 items-center justify-center gap-2 rounded-[13px] px-5 text-[14px] font-bold whitespace-nowrap"
+                  className="sk-btn flex h-12 w-full items-center justify-center gap-2 rounded-[13px] px-4 text-[14px] font-bold whitespace-nowrap"
                   style={{
                     background: 'var(--surface)',
                     color: 'var(--ink)',
@@ -579,6 +792,36 @@ function WebLanding({ theme, toggleTheme, onContinueOnWeb, onDownloadApp }: WebL
                   <Download className="h-[16px] w-[16px]" />
                   <span>Download App</span>
                 </button>
+
+                <a
+                  href={V1_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="sk-btn flex h-12 w-full items-center justify-center gap-2 rounded-[13px] px-4 text-[14px] font-bold whitespace-nowrap no-underline"
+                  style={{
+                    background: 'var(--surface)',
+                    color: 'var(--ink)',
+                    border: '1.5px solid var(--border)',
+                  }}
+                >
+                  <ExternalLink className="h-[16px] w-[16px]" />
+                  <span>Visit Version 1</span>
+                </a>
+
+                <a
+                  href="https://github.com/devPiyush08/AttendenceApp"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="sk-btn flex h-12 w-full items-center justify-center gap-2 rounded-[13px] px-4 text-[14px] font-bold whitespace-nowrap no-underline"
+                  style={{
+                    background: 'var(--surface)',
+                    color: 'var(--ink)',
+                    border: '1.5px solid var(--border)',
+                  }}
+                >
+                  <Star className="h-[16px] w-[16px]" style={{ color: 'var(--honey)' }} />
+                  <span>Check out GitHub</span>
+                </a>
               </div>
 
               <p className="text-[12.5px] font-medium" style={{ color: 'var(--muted)' }}>
@@ -948,6 +1191,9 @@ function WebLanding({ theme, toggleTheme, onContinueOnWeb, onDownloadApp }: WebL
             </div>
           </div>
         </section>
+
+        {/* Row 4: Public Reviews */}
+        <ReviewsSection />
       </main>
 
       {/* Quiet Footer */}

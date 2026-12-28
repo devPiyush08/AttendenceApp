@@ -15,11 +15,16 @@ import {
   Plus,
   RefreshCw,
   Star,
+  Trash2,
   Upload,
   User,
 } from 'lucide-react';
+import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { checkForUpdates, type RemoteVersionManifest } from '../lib/updater';
+import { UpdateModal } from '../components/UpdateModal';
 import { AppShell } from '../components/AppShell';
 import { InfoButton } from '../components/SketchbookPrimitives';
 import {
@@ -33,6 +38,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
+import { isAndroidApp } from '../lib/platform';
+import {
+  checkNativeAlarmPermissions,
+  type NativeAlarmPermissions,
+  openNativeAlarmSettings,
+} from '../lib/nativeAlarm';
 import {
   buildSketchBackupJson,
   buildSketchExportCsv,
@@ -96,6 +107,25 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
   const [section, setSection] = useState<ProfileSection>(
     initialSectionParam && validSections.includes(initialSectionParam) ? initialSectionParam : 'menu'
   );
+  const [androidPerms, setAndroidPerms] = useState<NativeAlarmPermissions | null>(null);
+
+  useEffect(() => {
+    if (!isAndroidApp() || section !== 'reminders') return;
+    let active = true;
+    const refresh = () => {
+      checkNativeAlarmPermissions().then((p) => {
+        if (active) setAndroidPerms(p);
+      });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [section]);
   const [fullName, setFullName] = useState(profile.fullName || user?.displayName || '');
   const [institute, setInstitute] = useState(profile.institute || '');
   const [branch, setBranch] = useState(profile.branch || '');
@@ -726,9 +756,9 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
               style={{ borderTop: '1px dashed var(--border-soft)' }}
             >
               <div>
-                <div className="text-[13.5px] font-bold">Daily Progress Reminder</div>
+                <div className="text-[13.5px] font-bold">Reminders</div>
                 <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                  Optional — turn off anytime if you prefer no alerts
+                  Master switch — turn off to cancel all scheduled alerts
                 </p>
               </div>
               <button
@@ -744,48 +774,144 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                   });
                   showToast({
                     message: next
-                      ? `Daily reminder set for ${formatTime12h(reminderTimeInput || '20:00')}`
-                      : 'Daily reminder turned off',
+                      ? `Reminders enabled · ${formatTime12h(reminderTimeInput || '20:00')}`
+                      : 'All reminders turned off',
                   });
                 }}
                 className={`sk-toggle ${profile.dailyReminder ? '' : 'off'}`}
               />
             </div>
 
-            <div
-              className="flex flex-wrap items-center justify-between gap-3 py-3"
-              style={{ borderTop: '1px dashed var(--border-soft)' }}
-            >
-              <div>
-                <div className="text-[13.5px] font-bold">Reminder Time</div>
-                <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                  Choose what time the daily notification should arrive
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="time"
-                  value={reminderTimeInput}
-                  onChange={(e) => setReminderTimeInput(e.target.value)}
-                  className="sk-input px-3 py-1.5 text-[13px] font-bold"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await savePreferences({
-                      reminderTime: reminderTimeInput || '20:00',
-                      reminderSetupDone: true,
-                    });
-                    showToast({
-                      message: `Saved reminder time (${formatTime12h(reminderTimeInput || '20:00')})`,
-                    });
-                  }}
-                  className="sk-btn sk-btn-sage px-3 py-1.5 text-[12px]"
+            {profile.dailyReminder && (
+              <>
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  style={{ borderTop: '1px dashed var(--border-soft)' }}
                 >
-                  Save
-                </button>
+                  <div>
+                    <div className="text-[13.5px] font-bold">Select Reminder</div>
+                    <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                      Quiet banner alert at your chosen time, or full-screen alarm with Open App, Snooze 30m &amp; Close.
+                    </p>
+                  </div>
+                  <select
+                    defaultValue="notification"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const label = val === 'fullscreen_alarm' ? 'Full-screen alarm' : 'Notification';
+                      showToast({ message: `Reminder saved · ${label}` });
+                    }}
+                    className="sk-input px-3 py-1.5 text-[13px] font-bold"
+                  >
+                    <option value="notification">Notification</option>
+                    <option value="fullscreen_alarm">Full-screen alarm</option>
+                  </select>
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  style={{ borderTop: '1px dashed var(--border-soft)' }}
+                >
+                  <div>
+                    <div className="text-[13.5px] font-bold">Reminder Time</div>
+                    <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                      Updates automatically when changed
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="time"
+                      value={reminderTimeInput}
+                      onChange={async (e) => {
+                        const val = e.target.value || '20:00';
+                        setReminderTimeInput(val);
+                        await savePreferences({
+                          reminderTime: val,
+                          reminderSetupDone: true,
+                        });
+                        showToast({
+                          message: `Reminder updated to ${formatTime12h(val)}`,
+                        });
+                      }}
+                      className="sk-input px-3 py-1.5 text-[13px] font-bold"
+                    />
+                    <span
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full"
+                      style={{
+                        background: 'var(--sage-bg)',
+                        color: 'var(--sage-d)',
+                        border: '1.2px solid var(--sage-d)',
+                      }}
+                      title="Saved"
+                      aria-label="Saved"
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {isAndroidApp() && androidPerms && (
+              <div
+                className="flex flex-col gap-2 pt-3"
+                style={{ borderTop: '1px dashed var(--border-soft)' }}
+              >
+                <div className="text-[12px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                  Android Alarm Permissions
+                </div>
+                {(
+                  [
+                    {
+                      key: 'notifications' as const,
+                      label: 'Notifications',
+                      hint: 'Required on Android 13+ to display reminders',
+                      ok: androidPerms.notifications,
+                    },
+                    {
+                      key: 'exactAlarm' as const,
+                      label: 'Exact Alarms',
+                      hint: 'Fires reminders at the exact minute on Android 12+',
+                      ok: androidPerms.exactAlarm,
+                    },
+                    {
+                      key: 'fullScreenIntent' as const,
+                      label: 'Full-Screen Alarm',
+                      hint: 'Shows lock-screen alarm pop-up on Android 14+',
+                      ok: androidPerms.fullScreenIntent,
+                    },
+                  ] as const
+                ).map((perm) => (
+                  <div
+                    key={perm.key}
+                    className="flex items-center justify-between gap-2 rounded-[11px] px-3 py-2"
+                    style={{
+                      background: 'var(--surface-2)',
+                      border: '1.5px solid var(--border)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-bold">{perm.label}</div>
+                      <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        {perm.hint}
+                      </p>
+                    </div>
+                    {perm.ok ? (
+                      <span className="sk-mini-tag sk-mini-P shrink-0">Allowed</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openNativeAlarmSettings(perm.key)}
+                        className="sk-btn shrink-0 px-2.5 py-1 text-[11.5px]"
+                        style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
+                      >
+                        Open Settings
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
-            </div>
+            )}
 
             <div
               className="flex flex-wrap items-center justify-between gap-3 py-3"
@@ -1098,11 +1224,13 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
           </section>
         )}
 
-        <AboutSupportCard
-          user={user}
-          displayName={profile.fullName || user?.displayName || ''}
-          showToast={showToast}
-        />
+        {section === 'menu' && (
+          <AboutSupportCard
+            user={user}
+            displayName={profile.fullName || user?.displayName || ''}
+            showToast={showToast}
+          />
+        )}
       </div>
 
       {/* Add Semester Modal */}
@@ -1325,6 +1453,9 @@ function AboutSupportCard({
   const [message, setMessage] = useState('');
   const [existingCreatedAt, setExistingCreatedAt] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [nativeUpdate, setNativeUpdate] = useState<RemoteVersionManifest | null>(null);
 
   useEffect(() => {
     try {
@@ -1362,6 +1493,15 @@ function AboutSupportCard({
     };
   }, [feedbackOpen, user]);
 
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    void CapApp.getInfo()
+      .then((info) => {
+        if (info.version) setAppVersion(info.version);
+      })
+      .catch(() => {});
+  }, []);
+
   const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -1387,6 +1527,26 @@ function AboutSupportCard({
       showToast({ message: 'Could not save feedback right now' });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    if (!Capacitor.isNativePlatform()) {
+      showToast({ message: 'Up to date' });
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const result = await checkForUpdates();
+      if (result.kind === 'native') {
+        setNativeUpdate(result.manifest);
+      } else if (result.kind === 'ota-staged') {
+        showToast({ message: `Update ${result.version} ready · restart to apply` });
+      } else {
+        showToast({ message: 'Up to date' });
+      }
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -1431,6 +1591,27 @@ function AboutSupportCard({
             <ExternalLink className="h-3.5 w-3.5" />
             GitHub
           </a>
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-3 py-2.5"
+          style={{ borderTop: '1px dashed var(--border-soft)' }}
+        >
+          <div>
+            <div className="text-[13.5px] font-bold">App Version</div>
+            <p className="tabular text-[11.5px]" style={{ color: 'var(--muted)' }}>
+              v{appVersion}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={handleCheckUpdates}
+            className="sk-btn inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'sk-spin' : ''}`} />
+            {checkingUpdate ? 'Checking…' : 'Check for Updates'}
+          </button>
         </div>
       </section>
 
@@ -1489,6 +1670,8 @@ function AboutSupportCard({
           </form>
         </DialogContent>
       </Dialog>
+
+      <UpdateModal manifest={nativeUpdate} onDismiss={() => setNativeUpdate(null)} />
     </>
   );
 }

@@ -6,6 +6,7 @@ import {
   PlainMathLine,
   SketchRing,
   spawnSparkles,
+  StickerTag,
 } from '../components/SketchbookPrimitives';
 import { SubjectDialog } from '../components/SubjectDialog';
 import { SessionDialog } from '../components/SessionDialog';
@@ -73,7 +74,7 @@ export default function SubjectDetail() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [sessionDialogOpen, setSessionDialogOpen] = useState(false);
   const [editingSession, setEditingSession] = useState<Session | null>(null);
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'P' | 'A' | 'C' | 'extra'>('all');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'U' | 'P' | 'A' | 'C'>('all');
   const [deleting, setDeleting] = useState(false);
 
   const subject = useMemo(() => subjects.find((s) => s.id === id) ?? null, [subjects, id]);
@@ -91,23 +92,22 @@ export default function SubjectDetail() {
   );
 
   const filterCounts = useMemo(() => {
+    let u = 0;
     let p = 0;
     let a = 0;
     let c = 0;
-    let extra = 0;
     for (const s of subjectSessions) {
       if (s.status === 'P') p++;
       else if (s.status === 'A') a++;
       else if (s.status === 'C') c++;
-      if (s.type === 'extra') extra++;
+      else u++;
     }
-    return { all: subjectSessions.length, P: p, A: a, C: c, extra };
+    return { all: subjectSessions.length, U: u, P: p, A: a, C: c };
   }, [subjectSessions]);
 
   const groupedSessions = useMemo(() => {
     const filtered = subjectSessions.filter((s) => {
       if (historyFilter === 'all') return true;
-      if (historyFilter === 'extra') return s.type === 'extra';
       return s.status === historyFilter;
     });
     const map = new Map<
@@ -415,10 +415,10 @@ export default function SubjectDetail() {
                 {(
                   [
                     { key: 'all', label: `All (${filterCounts.all})` },
-                    { key: 'P', label: `P (${filterCounts.P})` },
-                    { key: 'A', label: `A (${filterCounts.A})` },
-                    { key: 'C', label: `C (${filterCounts.C})` },
-                    { key: 'extra', label: `Extra (${filterCounts.extra})` },
+                    { key: 'U', label: `Pending (${filterCounts.U})` },
+                    { key: 'P', label: `Present (${filterCounts.P})` },
+                    { key: 'A', label: `Absent (${filterCounts.A})` },
+                    { key: 'C', label: `Cancelled (${filterCounts.C})` },
                   ] as const
                 ).map((chip) => {
                   const active = historyFilter === chip.key;
@@ -500,27 +500,31 @@ export default function SubjectDetail() {
                             </div>
 
                             <div className="flex items-center gap-1.5">
-                              {(['P', 'A', 'C'] as SessionStatus[]).map((st) => (
-                                <button
-                                  key={st}
-                                  type="button"
-                                  onClick={(e) => handleInlineStatus(e, sess, st)}
-                                  className={`sk-btn h-7 w-7 text-[11px] ${
-                                    st === 'P' ? 'sk-btn-p' : st === 'A' ? 'sk-btn-a' : 'sk-btn-c'
-                                  } ${sess.status === st ? 'sk-btn-active' : ''}`}
-                                  title={
-                                    sess.status === st
-                                      ? 'Click again to clear'
-                                      : st === 'P'
-                                      ? 'Present'
-                                      : st === 'A'
-                                      ? 'Absent'
-                                      : 'Cancelled'
-                                  }
-                                >
-                                  {st}
-                                </button>
-                              ))}
+                              {(['P', 'A', 'C'] as SessionStatus[]).map((st) => {
+                                const hasStatus = sess.status === 'P' || sess.status === 'A' || sess.status === 'C';
+                                const isActive = sess.status === st;
+                                return (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={(e) => handleInlineStatus(e, sess, st)}
+                                    className={`sk-btn h-7 w-7 text-[11px] transition-opacity ${
+                                      st === 'P' ? 'sk-btn-p' : st === 'A' ? 'sk-btn-a' : 'sk-btn-c'
+                                    } ${isActive ? 'sk-btn-active' : hasStatus ? 'opacity-40 hover:opacity-100' : ''}`}
+                                    title={
+                                      isActive
+                                        ? 'Click again to clear'
+                                        : st === 'P'
+                                        ? 'Present'
+                                        : st === 'A'
+                                        ? 'Absent'
+                                        : 'Cancelled'
+                                    }
+                                  >
+                                    {st}
+                                  </button>
+                                );
+                              })}
                               <button
                                 type="button"
                                 onClick={() => {

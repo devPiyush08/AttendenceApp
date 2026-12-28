@@ -450,10 +450,14 @@ export default function Subjects() {
               ? sessions.find((s) => s.subjectId === subject.id && s.date === todayIso)
               : undefined;
             const resolvedSession = slotSession || fallbackDateSession;
-            const activeTime = activeSlot?.startTime || resolvedSession?.timeSlot || '';
             const currentStatus: SessionStatus = resolvedSession ? resolvedSession.status : 'U';
-            const showSticker = Boolean(activeSlot || resolvedSession);
-            const hasScheduledOrLogged = Boolean(activeSlot || resolvedSession);
+            const hasActiveStatus =
+              Boolean(resolvedSession) &&
+              (currentStatus === 'P' || currentStatus === 'A' || currentStatus === 'C');
+            const hasPendingPastSession = sessions.some(
+              (s) => s.subjectId === subject.id && s.date <= todayIso && s.status === 'U'
+            );
+            const showSticker = hasActiveStatus || Boolean(activeSlot) || hasPendingPastSession;
 
             return (
               <article
@@ -465,7 +469,7 @@ export default function Subjects() {
               >
                 {(showSticker || hasNoDays) && (
                   <div className="sk-sticker-stack">
-                    {showSticker && <StickerTag status={currentStatus} />}
+                    {showSticker && <StickerTag status={hasActiveStatus ? currentStatus : 'U'} />}
                     {hasNoDays && <span className="sk-sticker-hang">No days assigned</span>}
                   </div>
                 )}
@@ -507,73 +511,24 @@ export default function Subjects() {
                   </div>
                 </div>
 
-                {/* 3-Status Quick Mark Buttons */}
+                {/* Add session action */}
                 <div
-                  className="mt-auto grid grid-cols-3 gap-2"
+                  className="mt-auto"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
                     type="button"
-                    onClick={(e) =>
-                      handleMark(
-                        e,
-                        subject.id,
-                        activeTime,
-                        'P',
-                        currentStatus,
-                        hasScheduledOrLogged,
-                        Boolean(activeSlot),
-                        resolvedSession?.id
-                      )
+                    onClick={() =>
+                      setLogDialog({
+                        subjectId: subject.id,
+                        status: 'U',
+                        timeSlot: getCurrentTimeHHMM(),
+                      })
                     }
-                    title={resolvedSession && currentStatus === 'P' ? 'Click again to clear' : 'Mark Present'}
-                    className={`sk-btn sk-btn-p h-[38px] text-[12.5px] ${
-                      resolvedSession && currentStatus === 'P' ? 'sk-btn-active' : ''
-                    }`}
+                    className="sk-btn sk-btn-sage inline-flex h-[38px] w-full items-center justify-center gap-1.5 text-[12.5px]"
                   >
-                    ✓ Present
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) =>
-                      handleMark(
-                        e,
-                        subject.id,
-                        activeTime,
-                        'A',
-                        currentStatus,
-                        hasScheduledOrLogged,
-                        Boolean(activeSlot),
-                        resolvedSession?.id
-                      )
-                    }
-                    title={resolvedSession && currentStatus === 'A' ? 'Click again to clear' : 'Mark Absent'}
-                    className={`sk-btn sk-btn-a h-[38px] text-[12.5px] ${
-                      resolvedSession && currentStatus === 'A' ? 'sk-btn-active' : ''
-                    }`}
-                  >
-                    ✗ Absent
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) =>
-                      handleMark(
-                        e,
-                        subject.id,
-                        activeTime,
-                        'C',
-                        currentStatus,
-                        hasScheduledOrLogged,
-                        Boolean(activeSlot),
-                        resolvedSession?.id
-                      )
-                    }
-                    title={resolvedSession && currentStatus === 'C' ? 'Click again to clear' : 'Mark Cancelled'}
-                    className={`sk-btn sk-btn-c h-[38px] text-[12.5px] ${
-                      resolvedSession && currentStatus === 'C' ? 'sk-btn-active' : ''
-                    }`}
-                  >
-                    ⊘ Cancelled
+                    <Plus className="h-3.5 w-3.5" />
+                    Add session
                   </button>
                 </div>
               </article>

@@ -54,12 +54,10 @@ export function AppShell({
     calItems,
     activeSemesters,
     activeSemId,
-    activeSemester,
     selectSemester,
     syncing,
     syncStatus,
     pendingCount,
-    lastSyncedLabel,
     syncNow,
   } = useSketchbookData();
 

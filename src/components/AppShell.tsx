@@ -467,8 +467,13 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1140px] flex-1 px-4 pb-[calc(112px+env(safe-area-inset-bottom,0px))] pt-2 md:px-8 md:pb-12">
+        <main className="mx-auto w-full max-w-[1140px] flex-1 px-4 pb-0 pt-2 md:px-8 md:pb-12">
           {children}
+          <div
+            aria-hidden="true"
+            className="w-full shrink-0 md:hidden"
+            style={{ height: 'calc(128px + env(safe-area-inset-bottom, 0px))' }}
+          />
         </main>
       </div>
 

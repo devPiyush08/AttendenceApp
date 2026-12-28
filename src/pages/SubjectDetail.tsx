@@ -212,15 +212,36 @@ export default function SubjectDetail() {
 
   return (
     <AppShell
-      title={subject.name}
-      subtitle={`${subject.code ? `${subject.code} · ` : ''}Target ${stats.target}% · ${stats.attended}/${stats.total} counted`}
-      headerRightExtra={
-        <div className="flex items-center gap-1.5">
+      title=""
+      headerLeft={
+        <button
+          type="button"
+          onClick={() => navigate(backTo)}
+          className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent px-0 py-1 text-[13.5px] font-bold transition-transform active:translate-y-[1px]"
+          style={{ color: 'var(--sage-d)' }}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {backLabel}
+        </button>
+      }
+    >
+      {/* Header Row 2: Subject name + subtitle on left, Edit & Delete icon buttons on right */}
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="serif truncate text-[23px] font-bold leading-tight tracking-tight sm:text-[26px]">
+            {subject.name}
+          </h1>
+          <p className="tabular mt-0.5 text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>
+            {subject.code ? `${subject.code} · ` : ''}Target {stats.target}% · {stats.attended}/{stats.total} counted
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setEditOpen(true)}
             aria-label="Edit subject"
-            className="sk-btn grid h-9 w-9 place-items-center rounded-full"
+            className="sk-btn grid h-9 w-9 shrink-0 place-items-center rounded-full active:translate-y-[1px]"
           >
             <Edit3 className="h-4 w-4" />
           </button>
@@ -228,86 +249,43 @@ export default function SubjectDetail() {
             type="button"
             onClick={() => setDeleteOpen(true)}
             aria-label="Delete subject"
-            className="sk-btn grid h-9 w-9 place-items-center rounded-full"
+            className="sk-btn grid h-9 w-9 shrink-0 place-items-center rounded-full active:translate-y-[1px]"
             style={{ color: 'var(--terra)' }}
           >
             <Trash2 className="h-4 w-4" />
           </button>
         </div>
-      }
-    >
-      <button
-        type="button"
-        onClick={() => navigate(backTo)}
-        className="mb-3 inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent px-0 py-1 text-[13px] font-bold"
-        style={{ color: 'var(--sage-d)' }}
-      >
-        <ArrowLeft className="h-4 w-4" />
-        {backLabel}
-      </button>
+      </div>
 
       <div className="flex flex-col gap-[15px]">
         {/* Hero Card */}
-        <section className="sk-card relative">
-          <span
-            className={`sk-sticker ${
-              !stats.hasData
-                ? 'sk-sticker-U'
-                : stats.percentage >= stats.target
-                ? 'sk-sticker-P'
-                : 'sk-sticker-A'
-            }`}
-          >
-            {!stats.hasData
-              ? 'No Logs'
-              : stats.percentage >= stats.target
-              ? '✓ Safe'
-              : 'Below Goal'}
-          </span>
-          <div className="flex flex-wrap items-center gap-5 py-1">
-            <SketchRing
-              percentage={stats.hasData ? stats.percentage : 0}
-              size={122}
-              strokeWidth={12}
-              label={stats.hasData ? `${formatPct(stats.percentage)}%` : '—'}
-              subLabel={`${stats.attended}/${stats.total}`}
-              target={stats.target}
-            />
+        <section className="sk-card relative p-3.5 sm:p-4">
+          <div className="flex items-center gap-3.5 sm:gap-5">
+            <div className="h-20 w-20 shrink-0 sm:h-24 sm:w-24 [&>div]:h-full [&>div]:w-full [&_svg]:h-full [&_svg]:w-full">
+              <SketchRing
+                percentage={stats.hasData ? stats.percentage : 0}
+                size={96}
+                strokeWidth={10}
+                label={stats.hasData ? `${formatPct(stats.percentage)}%` : '—'}
+                subLabel={`${stats.attended}/${stats.total}`}
+                target={stats.target}
+              />
+            </div>
 
-            <div className="min-w-[180px] flex-1">
-              <div className="serif text-[21px] leading-snug">
+            <div className="min-w-0 flex-1">
+              <div className="serif text-[17px] leading-snug sm:text-[20px]">
                 <PlainMathLine
                   attended={stats.attended}
                   total={stats.total}
                   target={stats.target}
                 />
               </div>
-              <p className="mt-1 text-[12.5px]" style={{ color: 'var(--muted)' }}>
+              <p className="mt-1 text-[12px] sm:text-[12.5px]" style={{ color: 'var(--muted)' }}>
                 Cancelled: <b className="tabular">{stats.cancelled}</b> (no effect on %)
               </p>
               <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                Prior baseline: {stats.baseA}/{stats.baseT} · Logged sessions: {subjectSessions.length}
+                Prior baseline: {stats.baseA}/{stats.baseT} · Logged: {subjectSessions.length}
               </p>
-
-              {(subject.schedule || []).length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {(subject.schedule || []).map((sl, i) => (
-                    <span
-                      key={i}
-                      className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                      style={{
-                        background: 'var(--surface-2)',
-                        border: '1px solid var(--border-soft)',
-                        color: 'var(--ink)',
-                      }}
-                    >
-                      {DAYS[sl.day]} {formatTime12h(sl.startTime)}
-                      {sl.endTime ? ` – ${formatTime12h(sl.endTime)}` : ''}
-                      {sl.room ? ` · ${sl.room}` : ''}
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
         </section>
@@ -370,13 +348,13 @@ export default function SubjectDetail() {
           </div>
 
           <div
-            className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[12px] px-3.5 py-3 text-[13px]"
+            className="mt-3 flex items-center justify-between gap-3 rounded-[12px] px-3.5 py-3 text-[13px]"
             style={{
               background: 'var(--surface-2)',
               border: '1.5px dashed var(--border)',
             }}
           >
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="font-bold">
                 Projected: <span className="tabular">{simResult.nextA}/{simResult.nextT}</span>
               </div>
@@ -393,7 +371,7 @@ export default function SubjectDetail() {
               </div>
             </div>
             <b
-              className="serif tabular text-[24px]"
+              className="serif tabular shrink-0 text-[24px]"
               style={{
                 color:
                   simResult.nextT === 0
@@ -421,7 +399,7 @@ export default function SubjectDetail() {
                 setEditingSession(null);
                 setSessionDialogOpen(true);
               }}
-              className="sk-btn sk-btn-sage inline-flex items-center gap-1 px-3 py-1.5 text-[12px]"
+              className="sk-btn sk-btn-sage inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-1.5 text-[12px] active:translate-y-[1px]"
             >
               <Plus className="h-3.5 w-3.5" />
               Add session

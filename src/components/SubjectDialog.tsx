@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -8,10 +7,7 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import {
-  DAYS,
-  MAX_ROOM_LEN,
   MAX_SEMESTER_NAME_LEN,
-  MAX_SLOTS_PER_SUBJECT,
   MAX_SUBJECT_CODE_LEN,
   MAX_SUBJECT_NAME_LEN,
   ScheduleSlot,
@@ -58,7 +54,6 @@ export function SubjectDialog({
   const [target, setTarget] = useState(String(defaultTarget));
   const [baseA, setBaseA] = useState(0);
   const [baseT, setBaseT] = useState(0);
-  const [schedule, setSchedule] = useState<ScheduleSlot[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,7 +70,6 @@ export function SubjectDialog({
       setTarget(String(editing.targetPercentage ?? defaultTarget));
       setBaseA(base.baseA);
       setBaseT(base.baseT);
-      setSchedule(editing.schedule ? editing.schedule.map((s) => ({ ...s })) : []);
     } else {
       setName('');
       setCode('');
@@ -83,22 +77,8 @@ export function SubjectDialog({
       setTarget(String(defaultTarget));
       setBaseA(0);
       setBaseT(0);
-      setSchedule([]);
     }
   }, [open, editing, defaultTarget, defaultSemId]);
-
-  const addSlot = () => {
-    if (schedule.length >= MAX_SLOTS_PER_SUBJECT) return;
-    setSchedule((prev) => [...prev, { day: 0, startTime: '09:00', endTime: '10:00', room: '' }]);
-  };
-
-  const updateSlot = (idx: number, patch: Partial<ScheduleSlot>) => {
-    setSchedule((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
-  };
-
-  const removeSlot = (idx: number) => {
-    setSchedule((prev) => prev.filter((_, i) => i !== idx));
-  };
 
   const handleQuickCreateSem = async () => {
     if (!onCreateSemester || !newSemName.trim()) return;
@@ -132,12 +112,6 @@ export function SubjectDialog({
       setError('Target percentage must be between 1 and 100.');
       return;
     }
-    for (const sl of schedule) {
-      if (sl.endTime <= sl.startTime) {
-        setError(`End time must be after start time on ${DAYS[sl.day]}.`);
-        return;
-      }
-    }
 
     let finalSemId = semId;
     if ((creatingSem || semesters.length === 0) && newSemName.trim() && onCreateSemester) {
@@ -159,7 +133,7 @@ export function SubjectDialog({
         targetPercentage: Math.round(parsedTarget),
         baseA: Math.max(0, Math.floor(Number(baseA) || 0)),
         baseT: Math.max(0, Math.floor(Number(baseT) || 0)),
-        schedule,
+        schedule: editing?.schedule ? editing.schedule.map((s) => ({ ...s })) : [],
       });
       onOpenChange(false);
     } catch {
@@ -176,8 +150,8 @@ export function SubjectDialog({
           <DialogTitle>{editing ? 'Edit Subject' : 'Add Subject'}</DialogTitle>
           <DialogDescription>
             {editing
-              ? 'Update semester, baseline counts, attendance goal, and weekly slots.'
-              : 'Create a subject inside a semester and optionally add weekly lecture slots.'}
+              ? 'Update semester, baseline counts, and attendance goal.'
+              : 'Create a subject inside a semester.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -342,90 +316,6 @@ export function SubjectDialog({
                 required
               />
             </label>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span
-                className="text-[11px] font-bold uppercase tracking-wider"
-                style={{ color: 'var(--muted)' }}
-              >
-                Weekly Lecture Slots ({schedule.length}/{MAX_SLOTS_PER_SUBJECT})
-              </span>
-              <button
-                type="button"
-                onClick={addSlot}
-                disabled={schedule.length >= MAX_SLOTS_PER_SUBJECT}
-                className="sk-btn inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add Slot
-              </button>
-            </div>
-
-            {schedule.length === 0 ? (
-              <p
-                className="rounded-[10px] border border-dashed px-3 py-2 text-[12px]"
-                style={{ borderColor: 'var(--border-soft)', color: 'var(--muted)' }}
-              >
-                Optional — add timetable slots now or log classes manually anytime.
-              </p>
-            ) : (
-              <div className="flex max-h-[190px] flex-col gap-2 overflow-y-auto pr-0.5">
-                {schedule.map((slot, idx) => (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-[76px_1fr_1fr_32px] items-center gap-1.5 rounded-[11px] p-2"
-                    style={{
-                      background: 'var(--surface-2)',
-                      border: '1.5px solid var(--border-soft)',
-                    }}
-                  >
-                    <select
-                      value={slot.day}
-                      onChange={(e) => updateSlot(idx, { day: Number(e.target.value) })}
-                      className="sk-input px-1.5 py-1 text-[12px] font-bold"
-                    >
-                      {DAYS.map((d, di) => (
-                        <option key={d} value={di}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="time"
-                      value={slot.startTime}
-                      onChange={(e) => updateSlot(idx, { startTime: e.target.value })}
-                      className="sk-input px-2 py-1 text-[12px]"
-                      aria-label="Start time"
-                    />
-                    <input
-                      type="time"
-                      value={slot.endTime}
-                      onChange={(e) => updateSlot(idx, { endTime: e.target.value })}
-                      className="sk-input px-2 py-1 text-[12px]"
-                      aria-label="End time"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeSlot(idx)}
-                      aria-label="Remove slot"
-                      className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg"
-                      style={{ color: 'var(--terra)' }}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                    <input
-                      type="text"
-                      value={slot.room || ''}
-                      onChange={(e) => updateSlot(idx, { room: e.target.value })}
-                      maxLength={MAX_ROOM_LEN}
-                      placeholder="Room (optional)"
-                      className="sk-input col-span-4 px-2.5 py-1 text-[11.5px]"
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
           {error && (

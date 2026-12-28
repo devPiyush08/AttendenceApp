@@ -617,20 +617,34 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       const name = rawName.trim().slice(0, MAX_SEMESTER_NAME_LEN);
       if (!name) return null;
       const id = makeDocId('sem');
-      try {
-        await setDoc(doc(db, 'users', user.uid, 'semesters', id), {
-          ownerId: user.uid,
-          name,
-          status: 'active',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        bumpPending();
-        await savePreferences({ activeSemId: id });
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/semesters/${id}`);
-      }
+      const optimisticSem: Semester = {
+        id,
+        ownerId: user.uid,
+        name,
+        status: 'active',
+      };
+      setSemesters((prev) =>
+        [...prev.filter((s) => s.id !== id), optimisticSem].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        )
+      );
+      setCachedActiveSemId(id);
+      writeStoredString(activeSemStorageKey(user.uid), id);
+      bumpPending();
+
+      setDoc(doc(db, 'users', user.uid, 'semesters', id), {
+        ownerId: user.uid,
+        name,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch((err) => {
+        console.error('Background createSemester failed:', err);
+      });
+      savePreferences({ activeSemId: id }).catch((err) => {
+        console.error('Background activeSemId preference failed:', err);
+      });
+      return id;
     },
     [user, bumpPending, savePreferences]
   );
@@ -642,7 +656,9 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         writeStoredString(activeSemStorageKey(user.uid), semId);
       }
       bumpPending();
-      await savePreferences({ activeSemId: semId });
+      savePreferences({ activeSemId: semId }).catch((err) => {
+        console.error('Background selectSemester failed:', err);
+      });
     },
     [user, bumpPending, savePreferences]
   );
@@ -827,17 +843,36 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (chosenSemId && isValidFirestoreId(chosenSemId)) docData.semId = chosenSemId;
       if (code) docData.code = code;
 
-      try {
-        await setDoc(doc(db, 'users', user.uid, 'subjects', id), docData);
-        bumpPending();
-        const semName = semesters.find((s) => s.id === chosenSemId)?.name;
-        showToast({
-          message: semName ? `Added "${name}" to ${semName}` : `Added "${name}"`,
-        });
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/subjects/${id}`);
-      }
+      const optimisticSubj: Subject = {
+        id,
+        ownerId: user.uid,
+        name,
+        ...(code ? { code } : {}),
+        semId: chosenSemId,
+        baseA,
+        baseT,
+        totalClasses: baseT,
+        presentCount: baseA,
+        excusedCount: 0,
+        targetPercentage,
+        schedule,
+      };
+      setAllSubjects((prev) =>
+        [...prev.filter((s) => s.id !== id), optimisticSubj].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        )
+      );
+      bumpPending();
+      const semName = semesters.find((s) => s.id === chosenSemId)?.name;
+      showToast({
+        message: semName ? `Added "${name}" to ${semName}` : `Added "${name}"`,
+      });
+
+      setDoc(doc(db, 'users', user.uid, 'subjects', id), docData).catch((err) => {
+        console.error('Background addSubject failed:', err);
+        showToast({ message: `Could not sync "${name}" yet · will retry` });
+      });
+      return id;
     },
     [user, activeSemId, semesters, bumpPending, showToast]
   );
@@ -961,63 +996,90 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       const prevStatus: SessionStatus | null = existing ? existing.status : null;
       const note = (input.note || '').trim().slice(0, MAX_NOTE_LEN);
       const dayIdx = toMonDayIndex(parseIsoDate(input.date));
+      const cleanSlot = input.timeSlot.trim().slice(0, 10);
 
-      try {
-        if (existing) {
-          await updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
+      const optimisticSess: Session = existing
+        ? {
+            ...existing,
             status: input.status,
-            ...(input.note !== undefined ? { note: note || deleteField() } : {}),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          const data: Record<string, unknown> = {
+            ...(input.note !== undefined ? { note: note || undefined } : {}),
+          }
+        : {
+            id: sessionId,
             ownerId: uid,
             subjectId: input.subjectId,
+            ...(activeSemId ? { semId: activeSemId } : {}),
             date: input.date,
             day: dayIdx,
-            timeSlot: input.timeSlot.trim().slice(0, 10),
+            timeSlot: cleanSlot,
             type: 'regular',
             status: input.status,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+            ...(note ? { note } : {}),
           };
-          if (activeSemId) data.semId = activeSemId;
-          if (note) data.note = note;
-          await setDoc(doc(db, 'users', uid, 'sessions', sessionId), data);
-        }
-        bumpPending();
+      setAllSessions((prev) => [...prev.filter((s) => s.id !== sessionId), optimisticSess]);
+      bumpPending();
 
-        const subj = allSubjects.find((s) => s.id === input.subjectId);
-        const statusLabel =
-          input.status === 'P'
-            ? 'Present'
-            : input.status === 'A'
-            ? 'Absent'
-            : input.status === 'C'
-            ? 'Cancelled'
-            : 'Pending';
-
-        showToast({
-          message: `Marked ${subj?.code || subj?.name || 'class'} · ${statusLabel}`,
-          actionLabel: 'Undo',
-          onAction: async () => {
-            try {
-              if (prevStatus === null) {
-                await deleteDoc(doc(db, 'users', uid, 'sessions', sessionId));
-              } else {
-                await updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
-                  status: prevStatus,
-                  updatedAt: serverTimestamp(),
-                });
-              }
-            } catch (undoErr) {
-              console.error('Undo failed:', undoErr);
-            }
-          },
+      if (existing) {
+        updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
+          status: input.status,
+          ...(input.note !== undefined ? { note: note || deleteField() } : {}),
+          updatedAt: serverTimestamp(),
+        }).catch((err) => {
+          console.error('Background markRegularSession update failed:', err);
         });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/sessions/${sessionId}`);
+      } else {
+        const data: Record<string, unknown> = {
+          ownerId: uid,
+          subjectId: input.subjectId,
+          date: input.date,
+          day: dayIdx,
+          timeSlot: cleanSlot,
+          type: 'regular',
+          status: input.status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (activeSemId) data.semId = activeSemId;
+        if (note) data.note = note;
+        setDoc(doc(db, 'users', uid, 'sessions', sessionId), data).catch((err) => {
+          console.error('Background markRegularSession create failed:', err);
+        });
       }
+
+      const subj = allSubjects.find((s) => s.id === input.subjectId);
+      const statusLabel =
+        input.status === 'P'
+          ? 'Present'
+          : input.status === 'A'
+          ? 'Absent'
+          : input.status === 'C'
+          ? 'Cancelled'
+          : 'Pending';
+
+      showToast({
+        message: `Marked ${subj?.code || subj?.name || 'class'} · ${statusLabel}`,
+        actionLabel: 'Undo',
+        onAction: async () => {
+          if (prevStatus === null) {
+            setAllSessions((prev) => prev.filter((s) => s.id !== sessionId));
+            bumpPending();
+            deleteDoc(doc(db, 'users', uid, 'sessions', sessionId)).catch((undoErr) => {
+              console.error('Undo failed:', undoErr);
+            });
+          } else {
+            setAllSessions((prev) =>
+              prev.map((s) => (s.id === sessionId ? { ...s, status: prevStatus } : s))
+            );
+            bumpPending();
+            updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
+              status: prevStatus,
+              updatedAt: serverTimestamp(),
+            }).catch((undoErr) => {
+              console.error('Undo failed:', undoErr);
+            });
+          }
+        },
+      });
     },
     [user, allSessions, allSubjects, activeSemId, bumpPending, showToast]
   );
@@ -1067,13 +1129,28 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (room) data.room = room;
       if (note) data.note = note;
 
-      try {
-        await setDoc(doc(db, 'users', uid, 'sessions', id), data);
-        bumpPending();
-        showToast({ message: input.type === 'regular' ? 'Session logged' : 'Extra class added' });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `users/${uid}/sessions/${id}`);
-      }
+      const optimisticSess: Session = {
+        id,
+        ownerId: uid,
+        subjectId: input.subjectId,
+        ...(activeSemId ? { semId: activeSemId } : {}),
+        date: input.date,
+        day: dayIdx,
+        timeSlot: cleanTimeSlot,
+        ...(endTime ? { endTime } : {}),
+        ...(room ? { room } : {}),
+        type: input.type || 'extra',
+        status: input.status,
+        notify: Boolean(input.notify),
+        ...(note ? { note } : {}),
+      };
+      setAllSessions((prev) => [...prev.filter((s) => s.id !== id), optimisticSess]);
+      bumpPending();
+      showToast({ message: input.type === 'regular' ? 'Session logged' : 'Extra class added' });
+
+      setDoc(doc(db, 'users', uid, 'sessions', id), data).catch((err) => {
+        console.error('Background addExtraSession failed:', err);
+      });
     },
     [user, allSessions, activeSemId, bumpPending, showToast]
   );
@@ -1358,20 +1435,38 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (input.date) data.date = input.date.slice(0, 20);
       if (subtitle) data.subtitle = subtitle;
 
-      try {
-        await setDoc(doc(db, 'users', uid, 'calItems', id), data);
-        bumpPending();
-        showToast({
-          message:
-            input.kind === 'lab'
-              ? 'Lab added'
-              : input.kind === 'holiday'
-              ? 'Marked as holiday'
-              : 'Task added',
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `users/${uid}/calItems/${id}`);
-      }
+      const optimisticItem: CalItem = {
+        id,
+        ownerId: uid,
+        ...(activeSemId ? { semId: activeSemId } : {}),
+        day: Math.max(0, Math.min(6, Math.round(input.day))),
+        ...(input.date ? { date: input.date.slice(0, 20) } : {}),
+        timeSlot: input.timeSlot.trim().slice(0, 10) || '14:00',
+        kind: input.kind,
+        title,
+        ...(subtitle ? { subtitle } : {}),
+        done: false,
+        notify: Boolean(input.notify),
+        isTemplate: Boolean(input.isTemplate),
+      };
+      setAllCalItems((prev) =>
+        [...prev.filter((c) => c.id !== id), optimisticItem].sort((a, b) =>
+          a.timeSlot.localeCompare(b.timeSlot)
+        )
+      );
+      bumpPending();
+      showToast({
+        message:
+          input.kind === 'lab'
+            ? 'Lab added'
+            : input.kind === 'holiday'
+            ? 'Marked as holiday'
+            : 'Task added',
+      });
+
+      setDoc(doc(db, 'users', uid, 'calItems', id), data).catch((err) => {
+        console.error('Background addCalItem failed:', err);
+      });
     },
     [user, activeSemId, bumpPending, showToast]
   );
@@ -1409,13 +1504,31 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         updatedAt: serverTimestamp(),
       };
 
-      try {
-        await updateDoc(doc(db, 'users', uid, 'calItems', itemId), payload);
-        bumpPending();
-        showToast({ message: updates.kind === 'lab' ? 'Lab updated' : 'Task updated' });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/calItems/${itemId}`);
-      }
+      setAllCalItems((prev) =>
+        prev
+          .map((c) =>
+            c.id === itemId
+              ? {
+                  ...c,
+                  kind: updates.kind,
+                  title,
+                  subtitle: subtitle || undefined,
+                  day: Math.max(0, Math.min(6, Math.round(updates.day))),
+                  date: isTemplate || !updates.date ? undefined : updates.date.slice(0, 20),
+                  timeSlot: updates.timeSlot.trim().slice(0, 10) || '14:00',
+                  notify: Boolean(updates.notify),
+                  isTemplate,
+                }
+              : c
+          )
+          .sort((a, b) => a.timeSlot.localeCompare(b.timeSlot))
+      );
+      bumpPending();
+      showToast({ message: updates.kind === 'lab' ? 'Lab updated' : 'Task updated' });
+
+      updateDoc(doc(db, 'users', uid, 'calItems', itemId), payload).catch((err) => {
+        console.error('Background updateCalItem failed:', err);
+      });
     },
     [user, bumpPending, showToast]
   );

@@ -579,8 +579,7 @@ export default function Dashboard() {
           {/* Row 1: Overview (Ring + ONLY 2 Tabs: Marked & Tasks) + Today's Tasks */}
           <div className="grid grid-cols-1 gap-2.5 md:gap-3 lg:grid-cols-[0.95fr_1.05fr]">
             <section className="sk-card relative flex flex-col p-3 md:p-4">
-              <CornerPlaneDoodle />
-              <div className="flex items-center gap-1.5 pr-8">
+              <div className="flex items-center gap-1.5">
                 <h2 className="serif text-[17px] font-bold md:text-[19px]">Overview</h2>
                 <InfoButton
                   title="Overview"
@@ -589,69 +588,10 @@ export default function Dashboard() {
                 />
               </div>
 
-              {/* Compact single-row summary strip on mobile (< md) */}
-              <div className="mt-2.5 flex flex-wrap items-center gap-2 md:hidden">
-                <span
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[12px] font-bold"
-                  style={{
-                    background: 'var(--surface-2)',
-                    color: 'var(--ink)',
-                    border: '1.5px solid var(--border)',
-                  }}
-                >
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ background: todayRingColor, border: '1px solid var(--border)' }}
-                    aria-hidden="true"
-                  />
-                  <span className="serif tabular">
-                    {insights.isHolidayToday && insights.totalExpected === 0
-                      ? 'Holiday today'
-                      : insights.totalExpected === 0
-                      ? 'Free today'
-                      : `${insights.totalDone}/${insights.totalExpected} done`}
-                  </span>
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => navigate('/subjects')}
-                  className="inline-flex flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-bold"
-                  style={{
-                    background: 'var(--sage-bg)',
-                    color: 'var(--sage-d)',
-                    border: '1.5px solid var(--border)',
-                    boxShadow: 'var(--shadow-sm)',
-                  }}
-                >
-                  <span className="uppercase tracking-wide">Marked</span>
-                  <b className="serif tabular text-[13.5px] leading-none">
-                    {insights.classesMarked}/{todaysClasses.length}
-                  </b>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigate('/calendar')}
-                  className="inline-flex flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-bold"
-                  style={{
-                    background: 'var(--honey-bg)',
-                    color: 'var(--honey-ink)',
-                    border: '1.5px solid var(--border)',
-                    boxShadow: 'var(--shadow-sm)',
-                  }}
-                >
-                  <span className="uppercase tracking-wide">Unmarked</span>
-                  <b className="serif tabular text-[13.5px] leading-none">
-                    {Math.max(0, todaysClasses.length - insights.classesMarked)}/{todaysClasses.length}
-                  </b>
-                </button>
-              </div>
-
-              {/* Full circular gauge + stacked tabs on desktop (md+) */}
-              <div className="hidden flex-1 items-center justify-start gap-5 pt-3 md:flex">
-                <div className="relative grid h-[116px] w-[116px] shrink-0 place-items-center">
-                  <svg width={116} height={116} viewBox="0 0 116 116" aria-hidden="true">
+              {/* Horizontal circular gauge + stacked MARKED / UNMARKED bars across all screen sizes */}
+              <div className="mt-2.5 flex flex-1 items-center gap-3.5 sm:gap-5 md:pt-1">
+                <div className="relative grid h-20 w-20 shrink-0 place-items-center sm:h-24 sm:w-24 md:h-[112px] md:w-[112px]">
+                  <svg className="h-full w-full" viewBox="0 0 116 116" aria-hidden="true">
                     <circle
                       cx={58}
                       cy={58}
@@ -687,35 +627,35 @@ export default function Dashboard() {
                     />
                   </svg>
                   <div className="absolute text-center">
-                    <b className="serif tabular block text-[24px] font-bold leading-none">
+                    <b className="serif tabular block text-[17px] font-bold leading-none sm:text-[20px] md:text-[24px]">
                       {insights.isHolidayToday && insights.totalExpected === 0
                         ? 'Hol'
                         : insights.totalExpected === 0
                         ? 'Free'
                         : `${insights.totalDone}/${insights.totalExpected}`}
                     </b>
-                    <span className="mt-0.5 block text-[11.5px] font-bold" style={{ color: 'var(--muted)' }}>
+                    <span className="mt-0.5 block text-[10px] font-bold sm:text-[11px]" style={{ color: 'var(--muted)' }}>
                       {insights.totalExpected === 0 ? 'today' : 'done'}
                     </span>
                   </div>
                 </div>
 
-                {/* ONLY TWO CLEAN TABS: Marked & Tasks */}
-                <div className="flex min-w-[140px] flex-1 flex-col gap-2.5">
+                {/* Two stacked tinted horizontal bars: MARKED & UNMARKED */}
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <button
                     type="button"
                     onClick={() => navigate('/subjects')}
-                    className="flex cursor-pointer items-center justify-between rounded-[12px] px-4 py-3 text-left transition-transform hover:-translate-y-0.5"
+                    className="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:-translate-y-0.5 active:translate-y-[1px] sm:px-3.5 sm:py-2.5"
                     style={{
                       background: 'var(--sage-bg)',
-                      border: '1.8px solid var(--border)',
+                      border: '1.5px solid var(--border)',
                       boxShadow: 'var(--shadow-sm)',
                     }}
                   >
-                    <span className="text-[12.5px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--sage-d)' }}>
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide sm:text-[12px]" style={{ color: 'var(--sage-d)' }}>
                       Marked
                     </span>
-                    <b className="serif tabular text-[21px] font-bold leading-none" style={{ color: 'var(--sage-d)' }}>
+                    <b className="serif tabular text-[16px] font-bold leading-none sm:text-[19px]" style={{ color: 'var(--sage-d)' }}>
                       {insights.classesMarked}/{todaysClasses.length}
                     </b>
                   </button>
@@ -723,17 +663,17 @@ export default function Dashboard() {
                   <button
                     type="button"
                     onClick={() => navigate('/calendar')}
-                    className="flex cursor-pointer items-center justify-between rounded-[12px] px-4 py-3 text-left transition-transform hover:-translate-y-0.5"
+                    className="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:-translate-y-0.5 active:translate-y-[1px] sm:px-3.5 sm:py-2.5"
                     style={{
                       background: 'var(--honey-bg)',
-                      border: '1.8px solid var(--border)',
+                      border: '1.5px solid var(--border)',
                       boxShadow: 'var(--shadow-sm)',
                     }}
                   >
-                    <span className="text-[12.5px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--honey-ink)' }}>
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide sm:text-[12px]" style={{ color: 'var(--honey-ink)' }}>
                       Unmarked
                     </span>
-                    <b className="serif tabular text-[21px] font-bold leading-none" style={{ color: 'var(--honey-ink)' }}>
+                    <b className="serif tabular text-[16px] font-bold leading-none sm:text-[19px]" style={{ color: 'var(--honey-ink)' }}>
                       {Math.max(0, todaysClasses.length - insights.classesMarked)}/{todaysClasses.length}
                     </b>
                   </button>
@@ -743,17 +683,16 @@ export default function Dashboard() {
 
             {/* Today's Tasks ONLY */}
             <section id="todays-tasks" className="sk-card relative flex flex-col p-3 md:p-4">
-              <CornerSparkleDoodle />
-              <div className="mb-2.5 flex items-center justify-between gap-2 pr-7">
-                <div className="flex items-center gap-1.5">
-                  <h2 className="serif text-[19px] font-bold">Today&apos;s Tasks</h2>
+              <div className="mb-2.5 flex items-center justify-between gap-2 whitespace-nowrap">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <h2 className="serif truncate text-[17px] font-bold md:text-[19px]">Today&apos;s Tasks</h2>
                   <InfoButton
                     title="Today's Tasks"
                     text="Check off today's scheduled tasks and labs, or quick-add a task right here."
                     align="left"
                   />
                 </div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex shrink-0 items-center gap-2.5">
                   {insights.todayTasks.length > 0 && (
                     <button
                       type="button"
@@ -972,14 +911,13 @@ export default function Dashboard() {
                 />
                 {heatmap.streak > 0 && (
                   <span
-                    className="inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
+                    className="inline-flex items-center rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
                     style={{
                       background: 'var(--sage-bg)',
                       color: 'var(--sage-d)',
                       border: '1.2px solid var(--border)',
                     }}
                   >
-                    <Flame className="h-3 w-3" />
                     {heatmapRange === 'current'
                       ? `${heatmap.streak}d streak`
                       : `${heatmapRange} Streak: ${heatmap.streak}d`}

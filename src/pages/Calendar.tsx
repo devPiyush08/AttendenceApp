@@ -529,23 +529,31 @@ export default function Calendar() {
         </form>
       )}
 
-      {/* Segmented Mode Bar: Date Editor / Day Editor */}
+      {/* Segmented Mode Bar: Date Editor / Day Editor with smooth sliding active pill */}
       <div
-        className="mb-3 flex rounded-[12px] p-[3px]"
+        className="relative mb-3 grid grid-cols-2 rounded-[12px] p-[3px]"
         style={{
           background: 'var(--surface-2)',
           border: '1.5px solid var(--border)',
         }}
       >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-[3px] top-[3px] w-[calc(50%-3px)] rounded-[9px] transition-transform duration-200 ease-out"
+          style={{
+            left: 3,
+            transform: mode === 'date' ? 'translateX(0%)' : 'translateX(100%)',
+            background: 'var(--surface)',
+            border: '1.5px solid var(--border)',
+            boxShadow: 'var(--shadow-sm)',
+          }}
+        />
         <button
           type="button"
           onClick={() => setMode('date')}
-          className="flex-1 cursor-pointer rounded-[9px] py-2 text-[12.5px] font-bold transition-all"
+          className="relative z-10 cursor-pointer rounded-[9px] border-0 bg-transparent py-2 text-[12.5px] font-bold transition-colors active:translate-y-[1px]"
           style={{
-            background: mode === 'date' ? 'var(--surface)' : 'transparent',
             color: mode === 'date' ? 'var(--ink)' : 'var(--muted)',
-            border: mode === 'date' ? '1.5px solid var(--border)' : '1.5px solid transparent',
-            boxShadow: mode === 'date' ? 'var(--shadow-sm)' : 'none',
           }}
         >
           Date Editor
@@ -553,33 +561,31 @@ export default function Calendar() {
         <button
           type="button"
           onClick={() => setMode('day')}
-          className="flex-1 cursor-pointer rounded-[9px] py-2 text-[12.5px] font-bold transition-all"
+          className="relative z-10 cursor-pointer rounded-[9px] border-0 bg-transparent py-2 text-[12.5px] font-bold transition-colors active:translate-y-[1px]"
           style={{
-            background: mode === 'day' ? 'var(--surface)' : 'transparent',
             color: mode === 'day' ? 'var(--ink)' : 'var(--muted)',
-            border: mode === 'day' ? '1.5px solid var(--border)' : '1.5px solid transparent',
-            boxShadow: mode === 'day' ? 'var(--shadow-sm)' : 'none',
           }}
         >
           Day Editor
         </button>
       </div>
 
-      {/* Week Navigation + Equal-Width 7-Day Strip (swipeable on mobile, arrows on md+) */}
-      <div className="mb-3 flex items-center gap-1.5">
+      {/* Week Navigation + Uniform Equal-Width 7-Day Strip (swipeable on mobile, arrows on md+) */}
+      <div className="mb-3 flex items-center gap-1.5 overflow-hidden">
         {mode === 'date' && (
           <button
             type="button"
             onClick={() => setAnchorDate((d) => shiftWeek(d, -1))}
             aria-label="Previous week"
-            className="sk-btn hidden h-11 w-8 shrink-0 place-items-center md:grid"
+            className="sk-btn hidden h-[58px] w-8 shrink-0 place-items-center active:translate-y-[1px] md:grid"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
         )}
 
         <div
-          className="grid flex-1 grid-cols-7 gap-1 overflow-visible pb-1 pt-5 md:gap-1.5 md:pt-4"
+          key={mode === 'date' ? toIsoDate(weekDates[0]) : 'day-editor'}
+          className="grid flex-1 grid-cols-7 gap-1.5 pb-1 pt-1 transition-all duration-200 ease-out"
           onTouchStart={handleWeekTouchStart}
           onTouchEnd={handleWeekTouchEnd}
         >
@@ -615,8 +621,8 @@ export default function Calendar() {
               : 'var(--ink)';
             const pillBorder = dayIsToday
               ? active
-                ? '2.5px solid var(--border)'
-                : '2.5px solid var(--honey)'
+                ? '2px solid var(--border)'
+                : '2px solid var(--honey)'
               : '1.5px solid var(--border)';
             const dotTone = active
               ? dayIsToday
@@ -630,7 +636,7 @@ export default function Calendar() {
                 onClick={() => setSelectedDay(idx)}
                 aria-current={dayIsToday ? 'date' : undefined}
                 title={dayIsToday ? (dayIsHoliday ? 'Today · Holiday' : 'Today') : dayIsHoliday ? 'Holiday' : undefined}
-                className="relative min-w-0 cursor-pointer rounded-[11px] px-0.5 py-2 text-center text-[10px] font-bold transition-all md:rounded-[12px] md:px-1 md:text-[10.5px]"
+                className="flex h-[58px] min-w-0 cursor-pointer flex-col items-center justify-center rounded-[11px] px-0.5 py-1 text-center text-[10px] font-bold transition-all active:translate-y-[1px] md:rounded-[12px] md:px-1 md:text-[10.5px]"
                 style={{
                   background: pillBg,
                   color: pillLabelColor,
@@ -638,19 +644,7 @@ export default function Calendar() {
                   boxShadow: active ? 'var(--shadow-sm)' : 'none',
                 }}
               >
-                {dayIsHoliday && (
-                  <span
-                    className="sk-sticker-hang sk-holiday-tag pointer-events-none absolute -top-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap !px-2 !py-0.5 !text-[10px] !font-bold !leading-none !tracking-wider"
-                    style={{
-                      background: 'var(--holiday-bg)',
-                      color: 'var(--holiday)',
-                      borderColor: 'var(--holiday)',
-                    }}
-                  >
-                    Holiday
-                  </span>
-                )}
-                <span className="block truncate">{label}</span>
+                <span className="block truncate leading-tight">{label}</span>
                 {mode === 'date' && (
                   <b
                     className="serif mt-0.5 block text-[13.5px] leading-tight md:text-[14.5px]"
@@ -659,23 +653,37 @@ export default function Calendar() {
                     {weekDates[idx].getDate()}
                   </b>
                 )}
-                <span className="mt-1 flex h-[6px] items-center justify-center gap-1" aria-hidden="true">
-                  {dots?.hasClass && (
-                    <span
-                      className="h-[5px] w-[5px] rounded-full"
-                      style={{ background: dotTone }}
-                    />
-                  )}
-                  {dots?.hasTaskOrLab && (
-                    <span
-                      className="h-[5px] w-[5px] rounded-full"
-                      style={{
-                        background: 'transparent',
-                        border: `1.5px solid ${dotTone}`,
-                      }}
-                    />
-                  )}
-                </span>
+                {dayIsHoliday ? (
+                  <span
+                    className="sk-holiday-tag mt-1 inline-block max-w-full truncate rounded-[4px] px-1 py-[1px] text-[8px] font-extrabold uppercase leading-none tracking-wide sm:px-1.5 sm:text-[9px]"
+                    style={{
+                      background: 'var(--holiday-bg)',
+                      color: 'var(--holiday)',
+                      border: '1px solid var(--holiday)',
+                    }}
+                  >
+                    <span className="sm:hidden">HOL</span>
+                    <span className="hidden sm:inline">Holiday</span>
+                  </span>
+                ) : (
+                  <span className="mt-1 flex h-[10px] items-center justify-center gap-1" aria-hidden="true">
+                    {dots?.hasClass && (
+                      <span
+                        className="h-[5px] w-[5px] rounded-full"
+                        style={{ background: dotTone }}
+                      />
+                    )}
+                    {dots?.hasTaskOrLab && (
+                      <span
+                        className="h-[5px] w-[5px] rounded-full"
+                        style={{
+                          background: 'transparent',
+                          border: `1.5px solid ${dotTone}`,
+                        }}
+                      />
+                    )}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -686,7 +694,7 @@ export default function Calendar() {
             type="button"
             onClick={() => setAnchorDate((d) => shiftWeek(d, 1))}
             aria-label="Next week"
-            className="sk-btn hidden h-11 w-8 shrink-0 place-items-center md:grid"
+            className="sk-btn hidden h-[58px] w-8 shrink-0 place-items-center active:translate-y-[1px] md:grid"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -694,7 +702,7 @@ export default function Calendar() {
       </div>
 
       {/* Compact Single-Line Action Bar: two add buttons + holiday toggle */}
-      <div className="mb-3 flex flex-wrap items-stretch gap-2.5 sm:flex-nowrap">
+      <div className="mb-3 grid grid-cols-3 gap-1.5 sm:gap-2">
         {mode === 'day' ? (
           <button
             type="button"
@@ -702,9 +710,10 @@ export default function Calendar() {
               if (!requireSemester()) return;
               setDaySubjectOpen(true);
             }}
-            className="sk-dashed-btn flex-1 whitespace-nowrap px-3 py-2 text-[12.5px]"
+            className="sk-dashed-btn whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
           >
-            + / Manage Subjects
+            <span className="sm:hidden">+ Subjects</span>
+            <span className="hidden sm:inline">+ / Manage Subjects</span>
           </button>
         ) : (
           <button
@@ -717,9 +726,10 @@ export default function Calendar() {
               }
               setExtraOpen(true);
             }}
-            className="sk-dashed-btn flex-1 whitespace-nowrap px-3 py-2 text-[12.5px]"
+            className="sk-dashed-btn whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
           >
-            + Extra class
+            <span className="sm:hidden">+ Class</span>
+            <span className="hidden sm:inline">+ Extra class</span>
           </button>
         )}
         <button
@@ -729,9 +739,10 @@ export default function Calendar() {
             setEditingCalItem(null);
             setCalDialogOpen(true);
           }}
-          className="sk-dashed-btn flex-1 whitespace-nowrap px-3 py-2 text-[12.5px]"
+          className="sk-dashed-btn whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
         >
-          + Task / Lab
+          <span className="sm:hidden">+ Task</span>
+          <span className="hidden sm:inline">+ Task / Lab</span>
         </button>
         <button
           type="button"
@@ -740,25 +751,40 @@ export default function Calendar() {
             if (mode === 'date') toggleHolidayDate(selectedDateIso);
             else toggleHolidayDay(selectedDay);
           }}
-          className="sk-btn inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3.5 py-2 text-[12px]"
+          className="sk-btn inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
           style={{
             background: isHolidaySelected ? 'var(--holiday-bg)' : 'var(--surface)',
             color: 'var(--holiday)',
             borderColor: 'var(--holiday)',
           }}
         >
-          <Sun className="h-3.5 w-3.5" />
-          {mode === 'date'
-            ? isDateHolidayExplicit
-              ? 'Holiday · Clear'
-              : isWorkingOverride
-              ? 'Working Day · Reset'
+          <Sun className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
+          <span className="sm:hidden">
+            {mode === 'date'
+              ? isDateHolidayExplicit
+                ? 'Clear'
+                : isWorkingOverride
+                ? 'Reset'
+                : isDayHolidayTemplate
+                ? 'Work'
+                : 'Holiday'
               : isDayHolidayTemplate
-              ? 'Holiday · Work today'
-              : 'Mark Holiday'
-            : isDayHolidayTemplate
-            ? 'Holiday · Clear'
-            : 'Mark Holiday'}
+              ? 'Clear'
+              : 'Holiday'}
+          </span>
+          <span className="hidden sm:inline">
+            {mode === 'date'
+              ? isDateHolidayExplicit
+                ? 'Clear Hol'
+                : isWorkingOverride
+                ? 'Reset Day'
+                : isDayHolidayTemplate
+                ? 'Work today'
+                : 'Mark Holiday'
+              : isDayHolidayTemplate
+              ? 'Clear Hol'
+              : 'Mark Holiday'}
+          </span>
         </button>
       </div>
 
@@ -774,9 +800,9 @@ export default function Calendar() {
           </p>
         </div>
       ) : entries.length === 0 ? null : (
-        <div className="relative pl-6">
+        <div className="relative pb-28 pl-6">
           <div
-            className="absolute bottom-3 left-[5px] top-3 w-[2px]"
+            className="absolute bottom-28 left-[5px] top-3 w-[2px]"
             style={{ background: 'var(--border-soft)' }}
             aria-hidden="true"
           />
@@ -784,7 +810,7 @@ export default function Calendar() {
           {entries.map((entry) => (
               <div
                 key={entry.id}
-                className="relative grid grid-cols-[58px_1fr] gap-2.5 py-3.5"
+                className="relative grid grid-cols-[54px_1fr] gap-2 py-2.5 sm:grid-cols-[58px_1fr] sm:gap-2.5 sm:py-3"
               >
                 <span
                   className="absolute -left-[22px] top-[30px] h-[11px] w-[11px] rounded-full"
@@ -825,8 +851,8 @@ export default function Calendar() {
                             openSubjectFromCalendar(entry.subjectId);
                           }
                         }}
-                        className={`relative cursor-pointer rounded-[12px] p-3 transition-transform hover:-translate-y-0.5 ${
-                          mode === 'date' ? 'pt-6' : 'pt-5'
+                        className={`relative cursor-pointer rounded-[12px] p-2.5 transition-transform hover:-translate-y-0.5 sm:p-3.5 ${
+                          mode === 'date' ? 'pt-5 sm:pt-6' : 'pt-4 sm:pt-5'
                         }`}
                         style={{
                           background: 'var(--surface)',
@@ -890,8 +916,8 @@ export default function Calendar() {
                         </div>
 
                         {mode === 'date' ? (
-                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex gap-1.5">
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
                               {(['P', 'A', 'C'] as SessionStatus[]).map((st) => (
                                 <button
                                   key={st}
@@ -950,7 +976,7 @@ export default function Calendar() {
                   const isItemDone = isCalItemDoneOnDate(entry.item, selectedDateIso);
                   return (
                   <div
-                    className="relative flex items-start justify-between gap-2 rounded-[12px] p-3 pt-4"
+                    className="relative flex items-start justify-between gap-2 rounded-[12px] p-2.5 pt-4 sm:p-3.5 sm:pt-4"
                     style={{
                       background: 'var(--surface)',
                       border: '1.8px solid var(--border)',

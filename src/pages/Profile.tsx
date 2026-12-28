@@ -15,7 +15,6 @@ import {
   Plus,
   RefreshCw,
   Star,
-  Trash2,
   Upload,
   User,
 } from 'lucide-react';

@@ -5,7 +5,6 @@ import { AppShell } from '../components/AppShell';
 import {
   PlainMathLine,
   SketchRing,
-  spawnSparkles,
   StickerTag,
 } from '../components/SketchbookPrimitives';
 import { SubjectDialog } from '../components/SubjectDialog';
@@ -80,9 +79,7 @@ export default function Subjects() {
     selectSemester,
     createSemester,
     addSubject,
-    markRegularSession,
     addExtraSession,
-    updateSession,
   } = useSketchbookData();
 
   const [today, setToday] = useState(() => new Date());
@@ -216,41 +213,6 @@ export default function Subjects() {
       subjects.filter((s) => (s.schedule || []).some((sl) => sl.day === todayDayIdx)).length,
     [subjects, todayDayIdx]
   );
-
-  const handleMark = async (
-    e: React.MouseEvent<HTMLButtonElement>,
-    subjectId: string,
-    timeSlot: string,
-    status: SessionStatus,
-    currentStatus: SessionStatus,
-    hasScheduledOrLogged: boolean,
-    isRegularSlot: boolean,
-    existingSessionId?: string
-  ) => {
-    e.stopPropagation();
-    if (!hasScheduledOrLogged) {
-      setLogDialog({
-        subjectId,
-        status,
-        timeSlot: getCurrentTimeHHMM(),
-      });
-      return;
-    }
-    const nextStatus: SessionStatus = currentStatus === status ? 'U' : status;
-    if (nextStatus === 'P') {
-      spawnSparkles(e.currentTarget);
-    }
-    if (!isRegularSlot && existingSessionId) {
-      await updateSession(existingSessionId, { status: nextStatus });
-    } else {
-      await markRegularSession({
-        subjectId,
-        date: todayIso,
-        timeSlot,
-        status: nextStatus,
-      });
-    }
-  };
 
   return (
     <AppShell title="Subjects" subtitle={todayLabel}>

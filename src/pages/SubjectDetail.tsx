@@ -6,7 +6,6 @@ import {
   PlainMathLine,
   SketchRing,
   spawnSparkles,
-  StickerTag,
 } from '../components/SketchbookPrimitives';
 import { SubjectDialog } from '../components/SubjectDialog';
 import { SessionDialog } from '../components/SessionDialog';

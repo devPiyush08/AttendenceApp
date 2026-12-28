@@ -78,14 +78,12 @@ export default function Calendar() {
   const { defaultTarget } = useAuth();
   const { showToast } = useToast();
   const {
-    activeSemesters,
     activeSemId,
     subjects,
     sessions,
     calItems,
     activeSemester,
     dataLoading,
-    selectSemester,
     createSemester,
     addSubject,
     removeSlotFromSubject,

@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Star,
+<<<<<<< HEAD
   Trash2,
   Upload,
   User,
@@ -25,6 +26,13 @@ import { doc, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { checkForUpdates, type RemoteVersionManifest } from '../lib/updater';
 import { UpdateModal } from '../components/UpdateModal';
+=======
+  Upload,
+  User,
+} from 'lucide-react';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
 import { AppShell } from '../components/AppShell';
 import { InfoButton } from '../components/SketchbookPrimitives';
 import {
@@ -1189,8 +1197,16 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
           </section>
         )}
 
+<<<<<<< HEAD
         {/* About & Support */}
         <AboutSupportCard user={user} displayName={profile.fullName || user?.displayName || ''} showToast={showToast} />
+=======
+        <AboutSupportCard
+          user={user}
+          displayName={profile.fullName || user?.displayName || ''}
+          showToast={showToast}
+        />
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
       </div>
 
       {/* Add Semester Modal */}
@@ -1411,6 +1427,7 @@ function AboutSupportCard({
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [rating, setRating] = useState(0);
   const [message, setMessage] = useState('');
+<<<<<<< HEAD
   const [submitting, setSubmitting] = useState(false);
   const [appVersion, setAppVersion] = useState('1.0.0');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -1425,6 +1442,47 @@ function AboutSupportCard({
       .catch(() => {});
   }, []);
 
+=======
+  const [existingCreatedAt, setExistingCreatedAt] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem('openRateUsAfterLogin') === '1') {
+        window.sessionStorage.removeItem('openRateUsAfterLogin');
+        setFeedbackOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!feedbackOpen || !user) return;
+    let cancelled = false;
+    getDoc(doc(db, 'reviews', user.uid))
+      .then((snap) => {
+        if (cancelled || !snap.exists()) return;
+        const data = snap.data() as { rating?: number; message?: string; createdAt?: string };
+        if (typeof data.rating === 'number' && data.rating >= 1 && data.rating <= 5) {
+          setRating(data.rating);
+        }
+        if (typeof data.message === 'string') {
+          setMessage(data.message);
+        }
+        if (typeof data.createdAt === 'string') {
+          setExistingCreatedAt(data.createdAt);
+        }
+      })
+      .catch(() => {
+        // Ignore offline/read errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [feedbackOpen, user]);
+
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
   const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -1434,15 +1492,27 @@ function AboutSupportCard({
     }
     setSubmitting(true);
     try {
+<<<<<<< HEAD
+=======
+      const nowIso = new Date().toISOString();
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
       await setDoc(doc(db, 'reviews', user.uid), {
         rating,
         message: message.trim().slice(0, 500),
         uid: user.uid,
         displayName: displayName || user.email || 'Anonymous',
+<<<<<<< HEAD
         createdAt: new Date().toISOString(),
       });
       setFeedbackOpen(false);
       setMessage('');
+=======
+        createdAt: existingCreatedAt || nowIso,
+        updatedAt: nowIso,
+      });
+      setExistingCreatedAt(existingCreatedAt || nowIso);
+      setFeedbackOpen(false);
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
       showToast({ message: 'Thanks for your feedback!' });
     } catch {
       showToast({ message: 'Could not save feedback right now' });
@@ -1451,6 +1521,7 @@ function AboutSupportCard({
     }
   };
 
+<<<<<<< HEAD
   const handleCheckUpdates = async () => {
     if (!Capacitor.isNativePlatform()) {
       showToast({ message: 'Up to date' });
@@ -1479,6 +1550,16 @@ function AboutSupportCard({
         <div className="flex items-center justify-between gap-3 py-2.5">
           <div>
             <div className="text-[13.5px] font-bold">Rate us / Feedback</div>
+=======
+  return (
+    <>
+      <section className="sk-card flex flex-col">
+        <h2 className="serif mb-1 text-[17px]">About &amp; Support</h2>
+
+        <div className="flex items-center justify-between gap-3 py-2.5">
+          <div>
+            <div className="text-[13.5px] font-bold">Rate us &amp; Feedback</div>
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
             <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
               Share a quick rating or suggestion
             </p>
@@ -1489,7 +1570,11 @@ function AboutSupportCard({
             className="sk-btn inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px]"
           >
             <Star className="h-3.5 w-3.5" style={{ color: 'var(--honey)' }} />
+<<<<<<< HEAD
             Rate
+=======
+            Rate us &amp; Feedback
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
           </button>
         </div>
 
@@ -1513,6 +1598,7 @@ function AboutSupportCard({
             GitHub
           </a>
         </div>
+<<<<<<< HEAD
 
         <div
           className="flex items-center justify-between gap-3 py-2.5"
@@ -1534,12 +1620,18 @@ function AboutSupportCard({
             {checkingUpdate ? 'Checking…' : 'Check for Updates'}
           </button>
         </div>
+=======
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
       </section>
 
       <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
         <DialogContent className="sm:max-w-[380px]">
           <DialogHeader>
+<<<<<<< HEAD
             <DialogTitle className="serif text-[19px]">Rate & Feedback</DialogTitle>
+=======
+            <DialogTitle className="serif text-[19px]">Rate us &amp; Feedback</DialogTitle>
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
             <DialogDescription>
               Tap a star and optionally leave a short note.
             </DialogDescription>
@@ -1591,8 +1683,11 @@ function AboutSupportCard({
           </form>
         </DialogContent>
       </Dialog>
+<<<<<<< HEAD
 
       <UpdateModal manifest={nativeUpdate} onDismiss={() => setNativeUpdate(null)} />
+=======
+>>>>>>> ceec1f9 (feat: finalize Login reviews card, V1/GitHub links, and Profile alignment)
     </>
   );
 }

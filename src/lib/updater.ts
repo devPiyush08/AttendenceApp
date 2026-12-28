@@ -22,7 +22,7 @@ export type UpdateCheckResult =
  */
 export const VERSION_MANIFEST_URL =
   import.meta.env.VITE_UPDATE_MANIFEST_URL ||
-  'https://github.com/OWNER/AttendenceApp/releases/latest/download/version.json';
+  'https://github.com/devPiyush08/AttendenceApp/releases/latest/download/version.json';
 
 const OTA_VERSION_STORAGE_KEY = 'sam_ota_staged_version';
 

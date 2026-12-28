@@ -7,16 +7,24 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   LogOut,
   MoreVertical,
   Palette,
   Play,
   Plus,
   RefreshCw,
+  Star,
   Trash2,
   Upload,
   User,
 } from 'lucide-react';
+import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { doc, setDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { checkForUpdates, type RemoteVersionManifest } from '../lib/updater';
+import { UpdateModal } from '../components/UpdateModal';
 import { AppShell } from '../components/AppShell';
 import { InfoButton } from '../components/SketchbookPrimitives';
 import {
@@ -1180,6 +1188,9 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
             )}
           </section>
         )}
+
+        {/* About & Support */}
+        <AboutSupportCard user={user} displayName={profile.fullName || user?.displayName || ''} showToast={showToast} />
       </div>
 
       {/* Add Semester Modal */}
@@ -1385,5 +1396,203 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
         </DialogContent>
       </Dialog>
     </AppShell>
+  );
+}
+
+function AboutSupportCard({
+  user,
+  displayName,
+  showToast,
+}: {
+  user: { uid: string; email?: string | null } | null;
+  displayName: string;
+  showToast: (opts: { message: string }) => void;
+}) {
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [rating, setRating] = useState(0);
+  const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [nativeUpdate, setNativeUpdate] = useState<RemoteVersionManifest | null>(null);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    void CapApp.getInfo()
+      .then((info) => {
+        if (info.version) setAppVersion(info.version);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSubmitFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (rating < 1 || rating > 5) {
+      showToast({ message: 'Please pick a star rating first' });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await setDoc(doc(db, 'reviews', user.uid), {
+        rating,
+        message: message.trim().slice(0, 500),
+        uid: user.uid,
+        displayName: displayName || user.email || 'Anonymous',
+        createdAt: new Date().toISOString(),
+      });
+      setFeedbackOpen(false);
+      setMessage('');
+      showToast({ message: 'Thanks for your feedback!' });
+    } catch {
+      showToast({ message: 'Could not save feedback right now' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    if (!Capacitor.isNativePlatform()) {
+      showToast({ message: 'Up to date' });
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const result = await checkForUpdates();
+      if (result.kind === 'native') {
+        setNativeUpdate(result.manifest);
+      } else if (result.kind === 'ota-staged') {
+        showToast({ message: `Update ${result.version} ready · restart to apply` });
+      } else {
+        showToast({ message: 'Up to date' });
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  return (
+    <>
+      <section className="sk-card mt-1 flex flex-col">
+        <h2 className="serif mb-1 text-[17px]">About & Support</h2>
+
+        <div className="flex items-center justify-between gap-3 py-2.5">
+          <div>
+            <div className="text-[13.5px] font-bold">Rate us / Feedback</div>
+            <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+              Share a quick rating or suggestion
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedbackOpen(true)}
+            className="sk-btn inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px]"
+          >
+            <Star className="h-3.5 w-3.5" style={{ color: 'var(--honey)' }} />
+            Rate
+          </button>
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-3 py-2.5"
+          style={{ borderTop: '1px dashed var(--border-soft)' }}
+        >
+          <div>
+            <div className="text-[13.5px] font-bold">Star on GitHub</div>
+            <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+              devPiyush08/AttendenceApp
+            </p>
+          </div>
+          <a
+            href="https://github.com/devPiyush08/AttendenceApp"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="sk-btn inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px] no-underline"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            GitHub
+          </a>
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-3 py-2.5"
+          style={{ borderTop: '1px dashed var(--border-soft)' }}
+        >
+          <div>
+            <div className="text-[13.5px] font-bold">App Version</div>
+            <p className="tabular text-[11.5px]" style={{ color: 'var(--muted)' }}>
+              v{appVersion}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={handleCheckUpdates}
+            className="sk-btn inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[12px]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'sk-spin' : ''}`} />
+            {checkingUpdate ? 'Checking…' : 'Check for Updates'}
+          </button>
+        </div>
+      </section>
+
+      <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle className="serif text-[19px]">Rate & Feedback</DialogTitle>
+            <DialogDescription>
+              Tap a star and optionally leave a short note.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSubmitFeedback} className="mt-3 flex flex-col gap-3">
+            <div className="flex items-center justify-center gap-2 py-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setRating(n)}
+                  aria-label={`Rate ${n} ${n === 1 ? 'star' : 'stars'}`}
+                  className="cursor-pointer border-0 bg-transparent p-1 transition-transform active:scale-90"
+                >
+                  <Star
+                    className="h-7 w-7"
+                    style={{
+                      color: n <= rating ? 'var(--honey)' : 'var(--border-soft)',
+                      fill: n <= rating ? 'var(--honey)' : 'transparent',
+                    }}
+                  />
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              maxLength={500}
+              rows={3}
+              placeholder="Optional review or suggestion…"
+              className="sk-input w-full resize-none px-3 py-2 text-[13px]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFeedbackOpen(false)}
+                className="sk-btn px-4 py-2 text-[12.5px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || rating < 1}
+                className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]"
+              >
+                {submitting ? 'Saving…' : 'Submit'}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <UpdateModal manifest={nativeUpdate} onDismiss={() => setNativeUpdate(null)} />
+    </>
   );
 }

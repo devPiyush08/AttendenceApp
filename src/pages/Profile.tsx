@@ -322,7 +322,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                 className="serif grid h-14 w-14 shrink-0 place-items-center rounded-full text-[22px] font-bold"
                 style={{
                   background: 'var(--honey-bg)',
-                  color: '#2B2A24',
+                  color: theme === 'dark' ? 'var(--honey-ink)' : '#2B2A24',
                   border: '2px solid var(--border)',
                   boxShadow: 'var(--shadow-sm)',
                 }}

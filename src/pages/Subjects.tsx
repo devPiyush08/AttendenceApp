@@ -264,24 +264,11 @@ export default function Subjects() {
 
   return (
     <AppShell title="Subjects" subtitle={todayLabel}>
-      {/* Big Bold Month Heading + Today Pill + + Add button on one horizontal row */}
+      {/* Month Heading + Add button on one horizontal row */}
       <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="serif text-[22px] font-bold leading-none tracking-tight sm:text-[29px]">
-            {monthHeading}
-          </h2>
-          <span
-            className="shrink-0 rounded-[9px] px-2 py-1 text-[11px] font-bold sm:px-2.5 sm:text-[11.5px]"
-            style={{
-              background: 'var(--honey-bg)',
-              color: 'var(--honey-ink)',
-              border: '1.5px solid var(--border)',
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            Today · {todayShortLabel}
-          </span>
-        </div>
+        <h2 className="serif min-w-0 truncate text-[22px] font-bold leading-none tracking-tight sm:text-[29px]">
+          {monthHeading}
+        </h2>
 
         {activeSemesters.length > 0 && (
           <button
@@ -459,9 +446,8 @@ export default function Subjects() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-x-3.5 gap-y-5 md:grid-cols-2">
-          {cards.map(({ subject, stats, daySlots, allDayNames }) => {
+          {cards.map(({ subject, stats, daySlots }) => {
             const isTodayScheduled = daySlots.length > 0;
-            const hasNoDays = allDayNames.length === 0;
             const activeSlot =
               daySlots.find((s) => s.startTime === selectedSlotBySubject[subject.id]) ||
               daySlots[0];
@@ -494,14 +480,11 @@ export default function Subjects() {
               <article
                 key={subject.id}
                 onClick={() => navigate(`/subject/${subject.id}`)}
-                className={`sk-card relative mt-1.5 flex cursor-pointer flex-col gap-3 transition-transform hover:-translate-y-0.5 ${
-                  showSticker && hasNoDays ? 'pt-7' : ''
-                }`}
+                className="sk-card relative mt-1.5 flex cursor-pointer flex-col gap-3 transition-transform hover:-translate-y-0.5"
               >
-                {(showSticker || hasNoDays) && (
+                {showSticker && (
                   <div className="sk-sticker-stack">
-                    {showSticker && <StickerTag status={currentStatus} />}
-                    {hasNoDays && <span className="sk-sticker-hang">No days assigned</span>}
+                    <StickerTag status={currentStatus} />
                   </div>
                 )}
 
@@ -565,72 +548,6 @@ export default function Subjects() {
                     </div>
                   </div>
                 </div>
-
-                {/* Inline time-slot pills for today's lectures, or scheduled days hint */}
-                {daySlots.length > 0 ? (
-                  <div
-                    className="flex flex-wrap gap-1.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {daySlots.map((sl, slIdx) => {
-                      const isSel = sl.startTime === activeTime;
-                      const slSess = sessions.find(
-                        (s) =>
-                          s.id ===
-                          buildRegularSessionKey(subject.id, todayIso, sl.startTime)
-                      );
-                      const slSt: SessionStatus = slSess ? slSess.status : 'U';
-                      const dotCol =
-                        slSt === 'P'
-                          ? 'var(--sage)'
-                          : slSt === 'A'
-                          ? 'var(--terra)'
-                          : slSt === 'C'
-                          ? 'var(--slate)'
-                          : 'var(--honey)';
-
-                      const timeLabel = sl.endTime
-                        ? `${formatTime12h(sl.startTime)}–${formatTime12h(sl.endTime)}`
-                        : formatTime12h(sl.startTime);
-
-                      return (
-                        <button
-                          key={`${sl.startTime}_${sl.endTime}_${slIdx}`}
-                          type="button"
-                          title={sl.room ? `${timeLabel} · ${sl.room}` : timeLabel}
-                          onClick={() =>
-                            setSelectedSlotBySubject((prev) => ({
-                              ...prev,
-                              [subject.id]: sl.startTime,
-                            }))
-                          }
-                          className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold"
-                          style={{
-                            background: isSel ? 'var(--ink)' : 'var(--surface-2)',
-                            color: isSel ? 'var(--surface)' : 'var(--muted)',
-                            border: isSel
-                              ? '1.5px solid var(--border)'
-                              : '1.5px solid var(--border-soft)',
-                            boxShadow: isSel ? 'var(--shadow-sm)' : 'none',
-                          }}
-                        >
-                          <span
-                            className="h-[7px] w-[7px] shrink-0 rounded-full"
-                            style={{ background: dotCol }}
-                          />
-                          <span className="truncate">
-                            {formatTime12h(sl.startTime)}
-                            {sl.room ? ` · ${sl.room}` : ''}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : allDayNames.length > 0 ? (
-                  <div className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>
-                    Scheduled: {allDayNames.join(' · ')}
-                  </div>
-                ) : null}
 
                 {/* 3-Status Quick Mark Buttons */}
                 <div

@@ -28,15 +28,19 @@ interface AppShellProps {
   title?: string;
   subtitle?: string;
   isDashboard?: boolean;
+  headerLeft?: React.ReactNode;
   headerRightExtra?: React.ReactNode;
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
 }
 
 export function AppShell({
   title,
-  subtitle,
+  subtitle: _subtitle,
   isDashboard = false,
+  headerLeft,
   headerRightExtra,
+  headerActions,
   children,
 }: AppShellProps) {
   const navigate = useNavigate();
@@ -288,21 +292,51 @@ export function AppShell({
         <header className="relative mx-auto flex w-full max-w-[1140px] flex-col gap-2 px-4 pb-2.5 pt-3.5 md:flex-row md:items-center md:justify-between md:gap-3 md:px-8 md:pb-2.5 md:pt-4">
           <div className="flex w-full items-start justify-between gap-2 md:w-auto md:flex-1 md:items-center">
             <div className="min-w-0">
-              {isDashboard ? (
-                <h1 className="cursive text-[28px] leading-[1.1] md:truncate md:text-[34px] md:leading-[1.06]">
-                  {getGreetingPhrase()}, {firstName}
-                </h1>
+              {headerLeft ? (
+                headerLeft
+              ) : isDashboard ? (
+                <>
+                  <h1 className="cursive text-[28px] leading-[1.1] md:truncate md:text-[34px] md:leading-[1.06]">
+                    <span>{getGreetingPhrase()},</span>{' '}
+                    <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
+                      <span>{firstName}</span>
+                      <span
+                        className="hidden font-sans text-[11.5px] font-medium tracking-normal max-[380px]:inline"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        {new Date().toLocaleDateString('en-US', {
+                          weekday: 'short',
+                          month: 'short',
+                          day: 'numeric',
+                        })}
+                      </span>
+                    </span>
+                  </h1>
+                  <p className="mt-0.5 block truncate text-[11.5px] font-medium max-[380px]:hidden" style={{ color: 'var(--muted)' }}>
+                    {new Date().toLocaleDateString('en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </p>
+                </>
               ) : (
-                <h1 className="serif truncate text-[21px] leading-[1.12] md:text-[24px]">{title}</h1>
+                <>
+                  <h1 className="serif truncate text-[21px] leading-[1.12] md:text-[24px]">{title}</h1>
+                  <p className="mt-0.5 truncate text-[11.5px] font-medium" style={{ color: 'var(--muted)' }}>
+                    {new Date().toLocaleDateString('en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </p>
+                </>
               )}
-              <p className="mt-0.5 truncate text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                {subtitle ||
-                  `${activeSemester ? `${activeSemester.name} · ` : ''}Last synced ${lastSyncedLabel}`}
-              </p>
             </div>
 
             {/* Compact mobile-only utility group aligned directly opposite the greeting */}
             <div className="flex shrink-0 items-center gap-1.5 pt-0.5 md:hidden">
+              {headerActions}
               {activeSemesters.length > 0 && (
                 <select
                   value={activeSemId}
@@ -371,6 +405,12 @@ export function AppShell({
                 target={defaultTarget}
               />
 
+              {headerActions && (
+                <div className="hidden shrink-0 items-center gap-1.5 md:flex">
+                  {headerActions}
+                </div>
+              )}
+
               {activeSemesters.length > 0 && (
                 <select
                   value={activeSemId}
@@ -429,7 +469,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1140px] flex-1 px-4 pb-28 pt-2 md:px-8 md:pb-12">
+        <main className="mx-auto w-full max-w-[1140px] flex-1 px-4 pb-[calc(112px+env(safe-area-inset-bottom,0px))] pt-2 md:px-8 md:pb-12">
           {children}
         </main>
       </div>

@@ -346,11 +346,14 @@ export default function Dashboard() {
     }
   };
 
+  const todayClassesPct =
+    todaysClasses.length > 0 ? (insights.classesMarked / todaysClasses.length) * 100 : 100;
+
   const todayRingColor = insights.isHolidayToday
     ? 'var(--holiday)'
-    : insights.totalExpected === 0 || insights.totalDone >= insights.totalExpected
+    : todaysClasses.length === 0 || insights.classesMarked >= todaysClasses.length
     ? 'var(--sage)'
-    : insights.totalDone > 0
+    : insights.classesMarked > 0
     ? 'var(--honey)'
     : 'var(--terra)';
 
@@ -600,7 +603,7 @@ export default function Dashboard() {
                       strokeLinecap="round"
                       strokeDasharray={(2 * Math.PI * 48).toFixed(1)}
                       strokeDashoffset={(
-                        2 * Math.PI * 48 * (1 - Math.min(100, insights.todayPct) / 100)
+                        2 * Math.PI * 48 * (1 - Math.min(100, todayClassesPct) / 100)
                       ).toFixed(1)}
                       transform="rotate(-90 58 58)"
                       style={{ transition: 'stroke-dashoffset 0.4s ease, stroke 0.25s ease' }}
@@ -618,14 +621,14 @@ export default function Dashboard() {
                   </svg>
                   <div className="absolute text-center">
                     <b className="serif tabular block text-[17px] font-bold leading-none sm:text-[20px] md:text-[24px]">
-                      {insights.isHolidayToday && insights.totalExpected === 0
+                      {insights.isHolidayToday && todaysClasses.length === 0
                         ? 'Hol'
-                        : insights.totalExpected === 0
+                        : todaysClasses.length === 0
                         ? 'Free'
-                        : `${insights.totalDone}/${insights.totalExpected}`}
+                        : `${insights.classesMarked}/${todaysClasses.length}`}
                     </b>
                     <span className="mt-0.5 block text-[10px] font-bold sm:text-[11px]" style={{ color: 'var(--muted)' }}>
-                      {insights.totalExpected === 0 ? 'today' : 'done'}
+                      {todaysClasses.length === 0 ? 'today' : 'done'}
                     </span>
                   </div>
                 </div>
@@ -676,6 +679,14 @@ export default function Dashboard() {
               <div className="mb-2.5 flex items-center justify-between gap-2 whitespace-nowrap">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <h2 className="serif truncate text-[17px] font-bold md:text-[19px]">Today&apos;s Tasks</h2>
+                  {insights.tasksTotal > 0 && (
+                    <span
+                      className="tabular shrink-0 text-[12px] font-bold"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      {insights.tasksDone}/{insights.tasksTotal}
+                    </span>
+                  )}
                   <InfoButton
                     title="Today's Tasks"
                     text="Check off today's scheduled tasks and labs, or quick-add a task right here."

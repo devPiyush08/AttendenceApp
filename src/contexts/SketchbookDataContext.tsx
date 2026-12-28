@@ -1812,22 +1812,74 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     await runSync({ silent: false });
   }, [runSync]);
 
-  // Track online/offline transitions and auto-sync queued writes on reconnect
+  // Debounced auto-sync when authenticated, online, and changes are pending
+  const autoSyncTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (autoSyncTimerRef.current !== null) {
+      window.clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
+
+    const canAutoSync =
+      Boolean(user) &&
+      isOnline &&
+      typeof navigator !== 'undefined' &&
+      navigator.onLine &&
+      (isDirty || hasPendingFirestoreWrites || localPending > 0);
+
+    if (!canAutoSync || syncInFlightRef.current) return;
+
+    autoSyncTimerRef.current = window.setTimeout(() => {
+      autoSyncTimerRef.current = null;
+      if (
+        !syncInFlightRef.current &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine
+      ) {
+        runSync({ silent: true }).catch(() => {});
+      }
+    }, 800);
+
+    return () => {
+      if (autoSyncTimerRef.current !== null) {
+        window.clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = null;
+      }
+    };
+  }, [user, isOnline, isDirty, hasPendingFirestoreWrites, localPending, runSync]);
+
+  // Track online/offline transitions and auto-sync queued writes on reconnect or resume
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      runSync({ silent: true }).catch(() => {});
+      if (user && !syncInFlightRef.current) {
+        runSync({ silent: true }).catch(() => {});
+      }
     };
     const handleOffline = () => {
       setIsOnline(false);
     };
+    const handleVisibility = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        user &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        (isDirty || hasPendingFirestoreWrites || localPending > 0) &&
+        !syncInFlightRef.current
+      ) {
+        runSync({ silent: true }).catch(() => {});
+      }
+    };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [runSync]);
+  }, [user, isDirty, hasPendingFirestoreWrites, localPending, runSync]);
 
   const fetchFullExportData = useCallback(async () => {
     if (!user) {

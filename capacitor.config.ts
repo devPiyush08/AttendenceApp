@@ -9,6 +9,10 @@ const config: CapacitorConfig = {
       skipNativeAuth: false,
       providers: ['google.com'],
     },
+    CapacitorUpdater: {
+      autoUpdate: false,
+      resetWhenUpdate: true,
+    },
   },
 };
 

@@ -1,12 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SketchbookDataProvider } from './contexts/SketchbookDataContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntroAnimation } from './components/IntroAnimation';
+import { UpdateModal } from './components/UpdateModal';
 import { useNativeLifecycle } from './lib/syncLifecycle';
+import {
+  checkForUpdates,
+  notifyUpdaterReady,
+  RemoteVersionManifest,
+} from './lib/updater';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Subjects from './pages/Subjects';
@@ -39,6 +47,51 @@ function NativeLifecycleBridge() {
     reminderTime: profile.reminderTime,
   });
   return null;
+}
+
+function AppUpdaterBridge() {
+  const [nativeUpdate, setNativeUpdate] = useState<RemoteVersionManifest | null>(null);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let cancelled = false;
+    void notifyUpdaterReady();
+
+    const runCheck = async () => {
+      const result = await checkForUpdates();
+      if (!cancelled && result.kind === 'native') {
+        setNativeUpdate(result.manifest);
+      }
+    };
+
+    void runCheck();
+
+    let removeListener: (() => void) | null = null;
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void runCheck();
+    })
+      .then((handle) => {
+        removeListener = () => {
+          void handle.remove();
+        };
+      })
+      .catch(() => {
+        // Ignore if listener registration fails
+      });
+
+    return () => {
+      cancelled = true;
+      removeListener?.();
+    };
+  }, []);
+
+  return (
+    <UpdateModal
+      manifest={nativeUpdate}
+      onDismiss={() => setNativeUpdate(null)}
+    />
+  );
 }
 
 function AppInner() {
@@ -74,6 +127,7 @@ function AppInner() {
 
       <Router>
         <NativeLifecycleBridge />
+        <AppUpdaterBridge />
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route

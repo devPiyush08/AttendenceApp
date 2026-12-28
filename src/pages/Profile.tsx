@@ -756,9 +756,9 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
               style={{ borderTop: '1px dashed var(--border-soft)' }}
             >
               <div>
-                <div className="text-[13.5px] font-bold">Daily Progress Reminder</div>
+                <div className="text-[13.5px] font-bold">Reminders</div>
                 <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                  Optional — turn off anytime if you prefer no alerts
+                  Master switch — turn off to cancel all scheduled alerts
                 </p>
               </div>
               <button
@@ -774,48 +774,83 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                   });
                   showToast({
                     message: next
-                      ? `Daily reminder set for ${formatTime12h(reminderTimeInput || '20:00')}`
-                      : 'Daily reminder turned off',
+                      ? `Reminders enabled · ${formatTime12h(reminderTimeInput || '20:00')}`
+                      : 'All reminders turned off',
                   });
                 }}
                 className={`sk-toggle ${profile.dailyReminder ? '' : 'off'}`}
               />
             </div>
 
-            <div
-              className="flex flex-wrap items-center justify-between gap-3 py-3"
-              style={{ borderTop: '1px dashed var(--border-soft)' }}
-            >
-              <div>
-                <div className="text-[13.5px] font-bold">Reminder Time</div>
-                <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                  Choose what time the daily notification should arrive
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="time"
-                  value={reminderTimeInput}
-                  onChange={(e) => setReminderTimeInput(e.target.value)}
-                  className="sk-input px-3 py-1.5 text-[13px] font-bold"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await savePreferences({
-                      reminderTime: reminderTimeInput || '20:00',
-                      reminderSetupDone: true,
-                    });
-                    showToast({
-                      message: `Saved reminder time (${formatTime12h(reminderTimeInput || '20:00')})`,
-                    });
-                  }}
-                  className="sk-btn sk-btn-sage px-3 py-1.5 text-[12px]"
+            {profile.dailyReminder && (
+              <>
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  style={{ borderTop: '1px dashed var(--border-soft)' }}
                 >
-                  Save
-                </button>
-              </div>
-            </div>
+                  <div>
+                    <div className="text-[13.5px] font-bold">Select Reminder</div>
+                    <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                      Quiet banner alert at your chosen time, or full-screen alarm with Open App, Snooze 30m &amp; Close.
+                    </p>
+                  </div>
+                  <select
+                    defaultValue="notification"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const label = val === 'fullscreen_alarm' ? 'Full-screen alarm' : 'Notification';
+                      showToast({ message: `Reminder saved · ${label}` });
+                    }}
+                    className="sk-input px-3 py-1.5 text-[13px] font-bold"
+                  >
+                    <option value="notification">Notification</option>
+                    <option value="fullscreen_alarm">Full-screen alarm</option>
+                  </select>
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  style={{ borderTop: '1px dashed var(--border-soft)' }}
+                >
+                  <div>
+                    <div className="text-[13.5px] font-bold">Reminder Time</div>
+                    <p className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                      Updates automatically when changed
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="time"
+                      value={reminderTimeInput}
+                      onChange={async (e) => {
+                        const val = e.target.value || '20:00';
+                        setReminderTimeInput(val);
+                        await savePreferences({
+                          reminderTime: val,
+                          reminderSetupDone: true,
+                        });
+                        showToast({
+                          message: `Reminder updated to ${formatTime12h(val)}`,
+                        });
+                      }}
+                      className="sk-input px-3 py-1.5 text-[13px] font-bold"
+                    />
+                    <span
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full"
+                      style={{
+                        background: 'var(--sage-bg)',
+                        color: 'var(--sage-d)',
+                        border: '1.2px solid var(--sage-d)',
+                      }}
+                      title="Saved"
+                      aria-label="Saved"
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
 
             {isAndroidApp() && androidPerms && (
               <div
@@ -1189,11 +1224,13 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
           </section>
         )}
 
-        <AboutSupportCard
-          user={user}
-          displayName={profile.fullName || user?.displayName || ''}
-          showToast={showToast}
-        />
+        {section === 'menu' && (
+          <AboutSupportCard
+            user={user}
+            displayName={profile.fullName || user?.displayName || ''}
+            showToast={showToast}
+          />
+        )}
       </div>
 
       {/* Add Semester Modal */}

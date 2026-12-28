@@ -139,21 +139,18 @@ public class AlarmActivity extends Activity {
         bodyLp.bottomMargin = dp(24);
         card.addView(bodyView, bodyLp);
 
-        Button markBtn = makeButton("Mark Present", sageBg, sageInk, border);
-        markBtn.setOnClickListener(v -> {
+        Button openBtn = makeButton("Open App", sageBg, sageInk, border);
+        openBtn.setOnClickListener(v -> {
             stopAlarmEffects();
             dismissNotification();
-            if (!sessionId.isEmpty()) {
-                AlarmStore.setPendingMarkSession(this, sessionId);
-            }
             Intent openApp = new Intent(this, MainActivity.class);
             openApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(openApp);
             finish();
         });
-        card.addView(markBtn, buttonLayoutParams(0));
+        card.addView(openBtn, buttonLayoutParams(0));
 
-        Button snoozeBtn = makeButton("Snooze (10 min)", honeyBg, honeyInk, border);
+        Button snoozeBtn = makeButton("Snooze 30m", honeyBg, honeyInk, border);
         snoozeBtn.setOnClickListener(v -> {
             stopAlarmEffects();
             dismissNotification();
@@ -162,7 +159,7 @@ public class AlarmActivity extends Activity {
                 snooze.put("id", alarmId + 50000);
                 snooze.put("title", alarmTitle);
                 snooze.put("body", alarmBody);
-                snooze.put("triggerAt", System.currentTimeMillis() + 10L * 60L * 1000L);
+                snooze.put("triggerAt", System.currentTimeMillis() + 30L * 60L * 1000L);
                 snooze.put("repeatDaily", false);
                 snooze.put("sessionId", sessionId);
                 AlarmScheduler.schedule(this, snooze);
@@ -171,7 +168,7 @@ public class AlarmActivity extends Activity {
         });
         card.addView(snoozeBtn, buttonLayoutParams(12));
 
-        Button dismissBtn = makeButton("Dismiss", neutralBg, ink, border);
+        Button dismissBtn = makeButton("Close", neutralBg, ink, border);
         dismissBtn.setOnClickListener(v -> {
             stopAlarmEffects();
             dismissNotification();

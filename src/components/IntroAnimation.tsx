@@ -28,7 +28,7 @@ function playCelebrationChime(enabled: boolean) {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.06);
       gain.gain.setValueAtTime(0.0001, now + i * 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + i * 0.06 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.06 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.06 + 0.36);
       osc.connect(gain);
       gain.connect(ctx.destination);

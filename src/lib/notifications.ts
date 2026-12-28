@@ -3,7 +3,32 @@ import { isAndroidApp, isNativeApp } from './platform';
 import { getNativeTheme, NativeAlarm } from './nativeAlarm';
 
 export const REMINDER_CHANNEL_ID = 'attendance_reminders';
+export const REMINDER_MODE_STORAGE_KEY = 'sam_reminder_mode';
 const DAILY_REMINDER_ID = 1001;
+
+export type ReminderMode = 'notification' | 'alarm';
+
+export function getReminderMode(): ReminderMode {
+  try {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem(REMINDER_MODE_STORAGE_KEY);
+      if (saved === 'alarm' || saved === 'notification') return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'notification';
+}
+
+export function setReminderMode(mode: ReminderMode): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(REMINDER_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface SessionReminderInput {
   id: string;
@@ -69,7 +94,8 @@ export async function requestNotificationPermission(): Promise<boolean> {
 /** Schedule (or cancel when disabled) the daily attendance reminder. Safe no-op on web. */
 export async function scheduleDailyReminder(
   time: string,
-  enabled: boolean
+  enabled: boolean,
+  mode?: ReminderMode
 ): Promise<void> {
   if (!isNativeApp()) return;
   try {
@@ -86,8 +112,9 @@ export async function scheduleDailyReminder(
     if (!granted) return;
 
     const { hour, minute } = parseTime(time);
+    const resolvedMode = mode ?? getReminderMode();
 
-    if (isAndroidApp()) {
+    if (isAndroidApp() && resolvedMode === 'alarm') {
       // Use native exact AlarmManager + full-screen sketchbook AlarmActivity on Android
       await NativeAlarm.scheduleAlarm({
         id: DAILY_REMINDER_ID,
@@ -126,7 +153,8 @@ export async function scheduleDailyReminder(
  * so edits or re-syncs never create duplicate notifications. Safe no-op on web.
  */
 export async function scheduleSessionNotifications(
-  sessions: SessionReminderInput[]
+  sessions: SessionReminderInput[],
+  mode?: ReminderMode
 ): Promise<void> {
   if (!isNativeApp()) return;
   try {
@@ -165,7 +193,8 @@ export async function scheduleSessionNotifications(
     const granted = await requestNotificationPermission();
     if (!granted) return;
 
-    if (isAndroidApp()) {
+    const resolvedMode = mode ?? getReminderMode();
+    if (isAndroidApp() && resolvedMode === 'alarm') {
       const theme = getNativeTheme();
       for (const item of upcoming.slice(0, 40)) {
         await NativeAlarm.scheduleAlarm({

@@ -44,6 +44,12 @@ import {
   openNativeAlarmSettings,
 } from '../lib/nativeAlarm';
 import {
+  getReminderMode,
+  scheduleDailyReminder,
+  setReminderMode,
+  type ReminderMode,
+} from '../lib/notifications';
+import {
   buildSketchBackupJson,
   buildSketchExportCsv,
   downloadTextFile,
@@ -134,6 +140,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
   const [savingPersonal, setSavingPersonal] = useState(false);
 
   const [reminderTimeInput, setReminderTimeInput] = useState(profile.reminderTime || '20:00');
+  const [reminderMode, setReminderModeState] = useState<ReminderMode>(() => getReminderMode());
   const [notifPermission, setNotifPermission] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
@@ -794,16 +801,26 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                     </p>
                   </div>
                   <select
-                    defaultValue="notification"
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const label = val === 'fullscreen_alarm' ? 'Full-screen alarm' : 'Notification';
+                    value={reminderMode}
+                    onChange={async (e) => {
+                      const val: ReminderMode =
+                        e.target.value === 'alarm' ? 'alarm' : 'notification';
+                      setReminderModeState(val);
+                      setReminderMode(val);
+                      if (profile.dailyReminder) {
+                        await scheduleDailyReminder(
+                          reminderTimeInput || '20:00',
+                          true,
+                          val
+                        );
+                      }
+                      const label = val === 'alarm' ? 'Full-screen alarm' : 'Notification';
                       showToast({ message: `Reminder saved · ${label}` });
                     }}
                     className="sk-input px-3 py-1.5 text-[13px] font-bold"
                   >
                     <option value="notification">Notification</option>
-                    <option value="fullscreen_alarm">Full-screen alarm</option>
+                    <option value="alarm">Full-screen alarm</option>
                   </select>
                 </div>
 

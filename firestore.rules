@@ -5,6 +5,13 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /reviews/{userId} {
+      allow read: if true;
+      allow create, update: if isOwner(userId)
+        && (!('rating' in incoming()) || (incoming().rating is number && incoming().rating >= 1 && incoming().rating <= 5));
+      allow delete: if isOwner(userId);
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }

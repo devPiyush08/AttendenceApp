@@ -436,8 +436,8 @@ export default function Subjects() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-x-3.5 gap-y-5 md:grid-cols-2">
-          {cards.map(({ subject, stats, daySlots }) => {
-            const isTodayScheduled = daySlots.length > 0;
+          {cards.map(({ subject, stats, daySlots, allDayNames }) => {
+            const hasNoDays = allDayNames.length === 0;
             const activeSlot =
               daySlots.find((s) => s.startTime === selectedSlotBySubject[subject.id]) ||
               daySlots[0];
@@ -449,17 +449,6 @@ export default function Subjects() {
             const fallbackDateSession = !activeSlot
               ? sessions.find((s) => s.subjectId === subject.id && s.date === todayIso)
               : undefined;
-            const regularKeysToday = new Set(
-              daySlots.map((sl) => buildRegularSessionKey(subject.id, todayIso, sl.startTime))
-            );
-            const extraSessionsToday = activeSlot
-              ? sessions.filter(
-                  (s) =>
-                    s.subjectId === subject.id &&
-                    s.date === todayIso &&
-                    !regularKeysToday.has(s.id)
-                )
-              : [];
             const resolvedSession = slotSession || fallbackDateSession;
             const activeTime = activeSlot?.startTime || resolvedSession?.timeSlot || '';
             const currentStatus: SessionStatus = resolvedSession ? resolvedSession.status : 'U';
@@ -470,11 +459,14 @@ export default function Subjects() {
               <article
                 key={subject.id}
                 onClick={() => navigate(`/subject/${subject.id}`)}
-                className="sk-card relative mt-1.5 flex cursor-pointer flex-col gap-3 transition-transform hover:-translate-y-0.5"
+                className={`sk-card relative mt-1.5 flex cursor-pointer flex-col gap-3 transition-transform hover:-translate-y-0.5 ${
+                  showSticker && hasNoDays ? 'pt-7' : ''
+                }`}
               >
-                {showSticker && (
+                {(showSticker || hasNoDays) && (
                   <div className="sk-sticker-stack">
-                    <StickerTag status={currentStatus} />
+                    {showSticker && <StickerTag status={currentStatus} />}
+                    {hasNoDays && <span className="sk-sticker-hang">No days assigned</span>}
                   </div>
                 )}
 
@@ -499,30 +491,6 @@ export default function Subjects() {
                           }}
                         >
                           {subject.code}
-                        </span>
-                      )}
-                      {isTodayScheduled && (
-                        <span
-                          className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase"
-                          style={{
-                            background: 'var(--sage-bg)',
-                            color: 'var(--sage-d)',
-                            border: '1px solid var(--sage-d)',
-                          }}
-                        >
-                          Today
-                        </span>
-                      )}
-                      {extraSessionsToday.length > 0 && (
-                        <span
-                          className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
-                          style={{
-                            background: 'var(--honey-bg)',
-                            color: 'var(--honey-ink)',
-                            border: '1px solid var(--honey)',
-                          }}
-                        >
-                          +{extraSessionsToday.length} extra today
                         </span>
                       )}
                     </div>

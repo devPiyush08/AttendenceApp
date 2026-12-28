@@ -286,8 +286,12 @@ export function SessionDialog({
               <button
                 type="button"
                 onClick={() => setStatus(status === 'P' ? 'U' : 'P')}
-                className={`sk-btn sk-btn-p py-2 text-[12.5px] ${
-                  status === 'P' ? 'sk-btn-active' : ''
+                className={`sk-btn sk-btn-p py-2 text-[12.5px] transition-opacity ${
+                  status === 'P'
+                    ? 'sk-btn-active'
+                    : status === 'A' || status === 'C'
+                    ? 'opacity-40 hover:opacity-100'
+                    : ''
                 }`}
               >
                 ✓ Present
@@ -295,8 +299,12 @@ export function SessionDialog({
               <button
                 type="button"
                 onClick={() => setStatus(status === 'A' ? 'U' : 'A')}
-                className={`sk-btn sk-btn-a py-2 text-[12.5px] ${
-                  status === 'A' ? 'sk-btn-active' : ''
+                className={`sk-btn sk-btn-a py-2 text-[12.5px] transition-opacity ${
+                  status === 'A'
+                    ? 'sk-btn-active'
+                    : status === 'P' || status === 'C'
+                    ? 'opacity-40 hover:opacity-100'
+                    : ''
                 }`}
               >
                 ✗ Absent
@@ -304,8 +312,12 @@ export function SessionDialog({
               <button
                 type="button"
                 onClick={() => setStatus(status === 'C' ? 'U' : 'C')}
-                className={`sk-btn sk-btn-c py-2 text-[12.5px] ${
-                  status === 'C' ? 'sk-btn-active' : ''
+                className={`sk-btn sk-btn-c py-2 text-[12.5px] transition-opacity ${
+                  status === 'C'
+                    ? 'sk-btn-active'
+                    : status === 'P' || status === 'A'
+                    ? 'opacity-40 hover:opacity-100'
+                    : ''
                 }`}
               >
                 ⊘ Cancelled
@@ -327,21 +339,37 @@ export function SessionDialog({
             />
           </label>
 
-          <label className="flex cursor-pointer items-center justify-between rounded-[11px] px-3 py-2.5" style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border-soft)' }}>
-            <div className="pr-2">
-              <span className="block text-[12.5px] font-semibold">Notification reminder (optional)</span>
-              <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                Keep this class flagged for alerts
-              </span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={notify}
-              onClick={() => setNotify((v) => !v)}
-              className={`sk-toggle ${notify ? '' : 'off'}`}
-            />
-          </label>
+          <div className="flex flex-col gap-2.5 rounded-[11px] px-3 py-2.5" style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border-soft)' }}>
+            <label className="flex cursor-pointer items-center justify-between">
+              <div className="pr-2">
+                <span className="block text-[12.5px] font-semibold">Notification reminder (optional)</span>
+                <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                  Keep this class flagged for alerts
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notify}
+                onClick={() => setNotify((v) => !v)}
+                className={`sk-toggle ${notify ? '' : 'off'}`}
+              />
+            </label>
+            {notify && (
+              <div className="flex items-center justify-between gap-2 pt-2" style={{ borderTop: '1px dashed var(--border-soft)' }}>
+                <span className="text-[11.5px] font-semibold" style={{ color: 'var(--muted)' }}>
+                  Reminder time
+                </span>
+                <input
+                  type="time"
+                  value={timeSlot}
+                  onChange={(e) => setTimeSlot(e.target.value)}
+                  className="sk-input px-2.5 py-1 text-[12.5px] font-bold"
+                  aria-label="Reminder time"
+                />
+              </div>
+            )}
+          </div>
 
           {error && (
             <p className="rounded-[10px] px-3 py-2 text-[12px] font-semibold" style={{ background: 'var(--terra-bg)', color: 'var(--terra)' }}>

@@ -918,27 +918,34 @@ export default function Calendar() {
                         {mode === 'date' ? (
                           <div className="mt-2 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
-                              {(['P', 'A', 'C'] as SessionStatus[]).map((st) => (
-                                <button
-                                  key={st}
-                                  type="button"
-                                  onClick={(e) => handleMarkEntry(e, entry, st)}
-                                  title={
-                                    entry.status === st
-                                      ? 'Click again to clear'
-                                      : st === 'P'
-                                      ? 'Mark Present'
-                                      : st === 'A'
-                                      ? 'Mark Absent'
-                                      : 'Mark Cancelled'
-                                  }
-                                  className={`sk-btn px-2.5 py-1 text-[11px] ${
-                                    st === 'P' ? 'sk-btn-p' : st === 'A' ? 'sk-btn-a' : 'sk-btn-c'
-                                  } ${entry.status === st ? 'sk-btn-active' : ''}`}
-                                >
-                                  {st === 'P' ? '✓ P' : st === 'A' ? '✗ A' : '⊘ C'}
-                                </button>
-                              ))}
+                              {(['P', 'A', 'C'] as SessionStatus[]).map((st) => {
+                                const hasStatus =
+                                  entry.status === 'P' ||
+                                  entry.status === 'A' ||
+                                  entry.status === 'C';
+                                const isActive = entry.status === st;
+                                return (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={(e) => handleMarkEntry(e, entry, st)}
+                                    title={
+                                      isActive
+                                        ? 'Click again to clear'
+                                        : st === 'P'
+                                        ? 'Mark Present'
+                                        : st === 'A'
+                                        ? 'Mark Absent'
+                                        : 'Mark Cancelled'
+                                    }
+                                    className={`sk-btn px-2.5 py-1 text-[11px] transition-opacity ${
+                                      st === 'P' ? 'sk-btn-p' : st === 'A' ? 'sk-btn-a' : 'sk-btn-c'
+                                    } ${isActive ? 'sk-btn-active' : hasStatus ? 'opacity-40 hover:opacity-100' : ''}`}
+                                  >
+                                    {st === 'P' ? '✓ P' : st === 'A' ? '✗ A' : '⊘ C'}
+                                  </button>
+                                );
+                              })}
                             </div>
                             {(entry.kind === 'extra' || (entry.isUnscheduled && entry.session)) && (
                               <button

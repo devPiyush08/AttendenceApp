@@ -868,67 +868,67 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
               </>
             )}
 
-            {isAndroidApp() && androidPerms && (
-              <div
-                className="flex flex-col gap-2 pt-3"
-                style={{ borderTop: '1px dashed var(--border-soft)' }}
-              >
-                <div className="text-[12px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                  Android Alarm Permissions
-                </div>
-                {(
-                  [
-                    {
-                      key: 'notifications' as const,
-                      label: 'Notifications',
-                      hint: 'Required on Android 13+ to display reminders',
-                      ok: androidPerms.notifications,
-                    },
-                    {
-                      key: 'exactAlarm' as const,
-                      label: 'Exact Alarms',
-                      hint: 'Fires reminders at the exact minute on Android 12+',
-                      ok: androidPerms.exactAlarm,
-                    },
-                    {
-                      key: 'fullScreenIntent' as const,
-                      label: 'Full-Screen Alarm',
-                      hint: 'Shows lock-screen alarm pop-up on Android 14+',
-                      ok: androidPerms.fullScreenIntent,
-                    },
-                  ] as const
-                ).map((perm) => (
+            {isAndroidApp() && androidPerms && (() => {
+              const permItems = [
+                {
+                  key: 'notifications' as const,
+                  label: 'Notifications',
+                  ok: androidPerms.notifications,
+                },
+                {
+                  key: 'exactAlarm' as const,
+                  label: 'Exact Alarms',
+                  ok: androidPerms.exactAlarm,
+                },
+                ...(reminderMode === 'alarm'
+                  ? [
+                      {
+                        key: 'fullScreenIntent' as const,
+                        label: 'Full-Screen Alarm',
+                        ok: androidPerms.fullScreenIntent,
+                      },
+                    ]
+                  : []),
+              ];
+              return (
+                <div
+                  className="flex flex-col pt-3"
+                  style={{ borderTop: '1px dashed var(--border-soft)' }}
+                >
                   <div
-                    key={perm.key}
-                    className="flex items-center justify-between gap-2 rounded-[11px] px-3 py-2"
-                    style={{
-                      background: 'var(--surface-2)',
-                      border: '1.5px solid var(--border)',
-                    }}
+                    className="mb-1 text-[11px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--muted)' }}
                   >
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-bold">{perm.label}</div>
-                      <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                        {perm.hint}
-                      </p>
-                    </div>
-                    {perm.ok ? (
-                      <span className="sk-mini-tag sk-mini-P shrink-0">Allowed</span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => openNativeAlarmSettings(perm.key)}
-                        className="sk-btn shrink-0 px-2.5 py-1 text-[11.5px]"
-                        style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
-                      >
-                        Open Settings
-                      </button>
-                    )}
+                    Permissions
                   </div>
-                ))}
-              </div>
-            )}
+                  {permItems.map((perm, idx) => (
+                    <div
+                      key={perm.key}
+                      className="flex items-center justify-between gap-2 py-2"
+                      style={{
+                        borderTop: idx === 0 ? 'none' : '1px dashed var(--border-soft)',
+                      }}
+                    >
+                      <span className="text-[13px] font-semibold">{perm.label}</span>
+                      {perm.ok ? (
+                        <span className="sk-mini-tag sk-mini-P shrink-0">Allowed</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openNativeAlarmSettings(perm.key)}
+                          className="sk-btn shrink-0 px-2.5 py-1 text-[11.5px]"
+                          style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
+                        >
+                          Allow
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
 
+            {!Capacitor.isNativePlatform() && (
             <div
               className="flex flex-wrap items-center justify-between gap-3 py-3"
               style={{ borderTop: '1px dashed var(--border-soft)' }}
@@ -983,6 +983,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                 </span>
               )}
             </div>
+            )}
           </section>
         )}
 

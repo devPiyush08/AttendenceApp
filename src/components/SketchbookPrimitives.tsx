@@ -17,7 +17,8 @@ export function SketchRing({
   subLabel?: string;
   target?: number;
 }) {
-  const r = (size - strokeWidth) / 2;
+  const inset = 4;
+  const r = (size - strokeWidth) / 2 - inset;
   const circ = 2 * Math.PI * r;
   const center = size / 2;
   const clamped = Math.min(100, Math.max(0, percentage));
@@ -45,47 +46,62 @@ export function SketchRing({
           stroke="var(--track)"
           strokeWidth={strokeWidth}
         />
-        <circle
-          cx={center}
-          cy={center}
-          r={r}
-          fill="none"
-          stroke={statusColor(percentage, target)}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circ.toFixed(1)}
-          strokeDashoffset={offset.toFixed(1)}
-          transform={`rotate(-90 ${center} ${center})`}
+        {clamped > 0 && (
+          <circle
+            cx={center}
+            cy={center}
+            r={r}
+            fill="none"
+            stroke={statusColor(percentage, target)}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circ.toFixed(1)}
+            strokeDashoffset={offset.toFixed(1)}
+            transform={`rotate(-90 ${center} ${center})`}
+            style={{
+              transition: 'stroke-dashoffset 0.45s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease',
+            }}
+          />
+        )}
+        {clamped > 0 && (
+          <line
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            stroke="var(--ink)"
+            strokeWidth={2.5}
+            strokeLinecap="round"
+          />
+        )}
+        <text
+          x={center}
+          y={subLabel ? center - 6 : center}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="var(--ink)"
+          className="serif tabular"
           style={{
-            transition: 'stroke-dashoffset 0.45s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease',
+            fontSize: size > 110 ? 24 : 15,
+            fontWeight: 700,
           }}
-        />
-        <line
-          x1={x1}
-          y1={y1}
-          x2={x2}
-          y2={y2}
-          stroke="var(--ink)"
-          strokeWidth={2.5}
-          strokeLinecap="round"
-        />
-      </svg>
-      <div className="absolute text-center">
-        <b
-          className="serif tabular block leading-none"
-          style={{ fontSize: size > 110 ? 24 : 15 }}
         >
           {label}
-        </b>
+        </text>
         {subLabel && (
-          <span
-            className="tabular mt-0.5 block"
-            style={{ fontSize: 11, color: 'var(--muted)' }}
+          <text
+            x={center}
+            y={center + 11}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="var(--muted)"
+            className="tabular"
+            style={{ fontSize: 11 }}
           >
             {subLabel}
-          </span>
+          </text>
         )}
-      </div>
+      </svg>
     </div>
   );
 }

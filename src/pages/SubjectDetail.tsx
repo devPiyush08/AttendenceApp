@@ -4,7 +4,6 @@ import { ArrowLeft, Edit3, Plus, Trash2 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import {
   PlainMathLine,
-  SketchRing,
   spawnSparkles,
 } from '../components/SketchbookPrimitives';
 import { SubjectDialog } from '../components/SubjectDialog';
@@ -257,17 +256,32 @@ export default function SubjectDetail() {
 
       <div className="flex flex-col gap-[15px]">
         {/* Hero Card */}
-        <section className="sk-card relative p-3.5 sm:p-4">
-          <div className="flex items-center gap-3.5 sm:gap-5">
-            <div className="h-20 w-20 shrink-0 sm:h-24 sm:w-24 [&>div]:h-full [&>div]:w-full [&_svg]:h-full [&_svg]:w-full">
-              <SketchRing
-                percentage={stats.hasData ? stats.percentage : 0}
-                size={96}
-                strokeWidth={10}
-                label={stats.hasData ? `${formatPct(stats.percentage)}%` : '—'}
-                subLabel={`${stats.attended}/${stats.total}`}
-                target={stats.target}
-              />
+        <section className="sk-card relative p-4 sm:p-5">
+          <div className="flex items-center gap-4 sm:gap-5">
+            <div
+              className="flex min-w-[84px] shrink-0 flex-col items-center justify-center rounded-[13px] px-3 py-2.5 text-center"
+              style={{
+                background: 'var(--surface-2)',
+                border: '1.8px solid var(--border)',
+                boxShadow: 'var(--shadow-sm)',
+              }}
+            >
+              <b
+                className="serif tabular text-[24px] font-bold leading-none sm:text-[26px]"
+                style={{
+                  color: stats.hasData
+                    ? statusTextColor(stats.percentage, stats.target)
+                    : 'var(--muted)',
+                }}
+              >
+                {stats.hasData ? `${formatPct(stats.percentage)}%` : '—'}
+              </b>
+              <span
+                className="tabular mt-1 text-[11px] font-bold"
+                style={{ color: 'var(--muted)' }}
+              >
+                {stats.attended}/{stats.total}
+              </span>
             </div>
 
             <div className="min-w-0 flex-1">
@@ -278,11 +292,11 @@ export default function SubjectDetail() {
                   target={stats.target}
                 />
               </div>
-              <p className="mt-1 text-[12px] sm:text-[12.5px]" style={{ color: 'var(--muted)' }}>
-                Cancelled: <b className="tabular">{stats.cancelled}</b> (no effect on %)
+              <p className="tabular mt-1 text-[12px]" style={{ color: 'var(--muted)' }}>
+                Cancelled: <b>{stats.cancelled}</b> · Logged: <b>{subjectSessions.length}</b>
               </p>
-              <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                Prior baseline: {stats.baseA}/{stats.baseT} · Logged: {subjectSessions.length}
+              <p className="tabular mt-0.5 text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                Prior baseline: {stats.baseA}/{stats.baseT}
               </p>
             </div>
           </div>

@@ -16,7 +16,7 @@ import {
 } from '../components/ui/dialog';
 
 /** Set this URL once the Android APK or Play Store listing is live. */
-const APP_DOWNLOAD_URL = '';
+const APP_DOWNLOAD_URL = 'https://github.com/devPiyush08/AttendenceApp/releases/latest/download/attendance-release.apk';
 /** Live Version 1 URL. */
 const V1_URL = 'https://attendence-app-v1.vercel.app';
 

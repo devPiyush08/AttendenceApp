@@ -126,6 +126,13 @@ html.dark,
     -webkit-tap-highlight-color: transparent;
   }
 
+  html,
+  body,
+  #root {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
   body {
     margin: 0;
     min-height: 100vh;
@@ -136,7 +143,6 @@ html.dark,
     color: var(--ink);
     transition: background-color 0.25s ease, color 0.25s ease;
     -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
   }
 
   button:focus-visible,
@@ -153,6 +159,13 @@ html.dark,
 .cursive { font-family: 'Great Vibes', cursive; font-weight: 400; }
 .font-hand { font-family: 'Caveat', cursive; }
 .tabular { font-variant-numeric: tabular-nums; }
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 .up { color: var(--sage-d); }
 .dn { color: var(--terra); }
 .warn { color: var(--honey); }
@@ -234,6 +247,22 @@ html.dark,
   border: 1.2px solid var(--border);
   flex-shrink: 0;
 }
+.sk-sticker-hang-class {
+  background: var(--surface-2);
+  color: var(--sage-d);
+  border-color: var(--sage-d);
+}
+.sk-sticker-hang-class::before {
+  background: var(--sage);
+}
+.sk-sticker-hang-lab {
+  background: var(--honey-bg);
+  color: var(--honey-ink);
+  border-color: var(--honey);
+}
+.sk-sticker-hang-lab::before {
+  background: var(--honey);
+}
 
 [data-mode="dark"] .sk-sticker {
   border-width: 1.5px;
@@ -258,6 +287,16 @@ html.dark,
   font-weight: 600;
   line-height: 1;
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+[data-mode="dark"] .sk-sticker-hang-class {
+  background: #1F3828;
+  color: #BCE5C4;
+  border-color: #6DA67A;
+}
+[data-mode="dark"] .sk-sticker-hang-lab {
+  background: #423519;
+  color: #F7DC94;
+  border-color: #CFA34B;
 }
 
 [data-mode="dark"] .sk-input option {

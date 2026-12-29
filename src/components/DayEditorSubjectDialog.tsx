@@ -11,12 +11,16 @@ import {
   addMinutesHHMM,
   DAYS,
   formatTime12h,
+  generateCourseCode,
+  getSubjectComponents,
   MAX_ROOM_LEN,
   MAX_SLOTS_PER_SUBJECT,
   MAX_SUBJECT_CODE_LEN,
   MAX_SUBJECT_NAME_LEN,
   ScheduleSlot,
   Subject,
+  SubjectComponent,
+  subjectHasBothComponents,
 } from '../lib/sketchbook';
 
 interface DraftSlot {
@@ -26,6 +30,7 @@ interface DraftSlot {
   startTime: string;
   endTime: string;
   room: string;
+  type: SubjectComponent;
 }
 
 interface DayEditorSubjectDialogProps {
@@ -35,6 +40,7 @@ interface DayEditorSubjectDialogProps {
   semesterName: string;
   defaultTarget: number;
   subjects: Subject[];
+  focusSubjectId?: string | null;
   onSaveDaySchedule: (
     day: number,
     slotsBySubjectId: Record<string, ScheduleSlot[]>
@@ -46,6 +52,7 @@ interface DayEditorSubjectDialogProps {
     baseA: number;
     baseT: number;
     schedule: ScheduleSlot[];
+    components?: SubjectComponent[];
   }) => Promise<void>;
 }
 
@@ -59,6 +66,7 @@ export function DayEditorSubjectDialog({
   semesterName,
   defaultTarget,
   subjects,
+  focusSubjectId,
   onSaveDaySchedule,
   onCreateSubject,
 }: DayEditorSubjectDialogProps) {
@@ -72,11 +80,22 @@ export function DayEditorSubjectDialog({
   const [baseA, setBaseA] = useState(0);
   const [baseT, setBaseT] = useState(0);
   const [target, setTarget] = useState(defaultTarget);
+  const [newComponents, setNewComponents] = useState<SubjectComponent[]>(['class']);
   const [newSlots, setNewSlots] = useState<ScheduleSlot[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
+  const focusRowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (open && focusSubjectId && tab === 'existing') {
+      const timer = window.setTimeout(() => {
+        focusRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [open, focusSubjectId, tab]);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -84,6 +103,8 @@ export function DayEditorSubjectDialog({
       setTab(subjects.length > 0 ? 'existing' : 'new');
       const initial: Record<string, DraftSlot[]> = {};
       for (const s of subjects) {
+        const comps = getSubjectComponents(s);
+        const defaultType: SubjectComponent = comps[0] || 'class';
         const daySlots = (s.schedule || [])
           .filter((sl) => sl.day === day)
           .sort((a, b) => a.startTime.localeCompare(b.startTime))
@@ -94,6 +115,7 @@ export function DayEditorSubjectDialog({
             startTime: sl.startTime,
             endTime: sl.endTime,
             room: sl.room || '',
+            type: (sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultType) as SubjectComponent,
           }));
         if (daySlots.length > 0) initial[s.id] = daySlots;
       }
@@ -103,7 +125,8 @@ export function DayEditorSubjectDialog({
       setBaseA(0);
       setBaseT(0);
       setTarget(defaultTarget);
-      setNewSlots([{ day, startTime: '09:00', endTime: '10:00', room: '' }]);
+      setNewComponents(['class']);
+      setNewSlots([{ day, startTime: '09:00', endTime: '10:00', room: '', type: 'class' }]);
     }
     wasOpenRef.current = open;
   }, [open, day, subjects, defaultTarget]);
@@ -133,6 +156,8 @@ export function DayEditorSubjectDialog({
         const usedStarts = new Set(occupied.flat().map((s) => s.startTime));
         const candidates = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
         const start = candidates.find((c) => !usedStarts.has(c)) || '09:00';
+        const subj = subjectById.get(subjectId);
+        const defaultType: SubjectComponent = getSubjectComponents(subj)[0] || 'class';
         next[subjectId] = [
           {
             uid: nextUid(),
@@ -141,6 +166,7 @@ export function DayEditorSubjectDialog({
             startTime: start,
             endTime: addMinutesHHMM(start, 60),
             room: '',
+            type: defaultType,
           },
         ];
       }
@@ -172,6 +198,7 @@ export function DayEditorSubjectDialog({
             startTime: nextStart,
             endTime: nextEnd,
             room: last?.room || '',
+            type: last?.type || getSubjectComponents(subjectById.get(subjectId))[0] || 'class',
           },
         ],
       };
@@ -181,7 +208,7 @@ export function DayEditorSubjectDialog({
   const updateDraftSlot = (
     subjectId: string,
     uid: string,
-    patch: Partial<Pick<DraftSlot, 'startTime' | 'endTime' | 'room'>>
+    patch: Partial<Pick<DraftSlot, 'startTime' | 'endTime' | 'room' | 'type'>>
   ) => {
     setDraftBySubj((prev) => ({
       ...prev,
@@ -203,7 +230,8 @@ export function DayEditorSubjectDialog({
 
   const addNewSubjectSlot = () => {
     if (newSlots.length >= MAX_SLOTS_PER_SUBJECT) return;
-    setNewSlots((prev) => [...prev, { day, startTime: '11:00', endTime: '12:00', room: '' }]);
+    const defaultType: SubjectComponent = newComponents[0] || 'class';
+    setNewSlots((prev) => [...prev, { day, startTime: '11:00', endTime: '12:00', room: '', type: defaultType }]);
   };
 
   const updateNewSubjectSlot = (idx: number, patch: Partial<ScheduleSlot>) => {
@@ -241,10 +269,14 @@ export function DayEditorSubjectDialog({
 
       const payload: Record<string, ScheduleSlot[]> = {};
       for (const [sid, list] of Object.entries(draftBySubj) as [string, DraftSlot[]][]) {
+        const subj = subjectById.get(sid);
+        const onlyType = getSubjectComponents(subj)[0] || 'class';
+        const hasBoth = subjectHasBothComponents(subj);
         payload[sid] = list.map((sl) => ({
           day,
           startTime: sl.startTime || '09:00',
           endTime: sl.endTime || '10:00',
+          type: hasBoth ? sl.type : onlyType,
           ...(sl.room.trim() ? { room: sl.room.trim().slice(0, MAX_ROOM_LEN) } : {}),
         }));
       }
@@ -260,11 +292,17 @@ export function DayEditorSubjectDialog({
     }
 
     // Create New tab
-    const normalizedCode = code.trim().toUpperCase().slice(0, MAX_SUBJECT_CODE_LEN);
     if (!name.trim()) {
       setError('Please enter a subject name.');
       return;
     }
+    if (newComponents.length === 0) {
+      setError('Select at least one type: Class or Lab.');
+      return;
+    }
+    const normalizedCode = code.trim()
+      ? code.trim().toUpperCase().slice(0, MAX_SUBJECT_CODE_LEN)
+      : generateCourseCode(name.trim(), subjects);
     if (baseA > baseT) {
       setError('Attended classes cannot exceed total classes.');
       return;
@@ -289,10 +327,15 @@ export function DayEditorSubjectDialog({
         targetPercentage: Math.max(1, Math.min(100, Math.round(target))),
         baseA: Math.max(0, Math.floor(baseA)),
         baseT: Math.max(0, Math.floor(baseT)),
+        components: newComponents,
         schedule: newSlots.map((sl) => ({
           day: sl.day,
           startTime: sl.startTime || '09:00',
           endTime: sl.endTime || '10:00',
+          type:
+            newComponents.includes('class') && newComponents.includes('lab')
+              ? sl.type || 'class'
+              : newComponents[0],
           ...(sl.room?.trim() ? { room: sl.room.trim().slice(0, MAX_ROOM_LEN) } : {}),
         })),
       });
@@ -369,12 +412,16 @@ export function DayEditorSubjectDialog({
                     return (
                       <div
                         key={subj.id}
+                        ref={focusSubjectId === subj.id ? focusRowRef : undefined}
                         className="rounded-[12px] p-2.5"
                         style={{
                           background: checked ? 'var(--surface-2)' : 'var(--surface)',
-                          border: checked
-                            ? '1.6px solid var(--border)'
-                            : '1.5px solid var(--border-soft)',
+                          border:
+                            focusSubjectId === subj.id
+                              ? '2px solid var(--sage-d)'
+                              : checked
+                              ? '1.6px solid var(--border)'
+                              : '1.5px solid var(--border-soft)',
                         }}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -466,8 +513,25 @@ export function DayEditorSubjectDialog({
                                   }
                                   maxLength={MAX_ROOM_LEN}
                                   placeholder="Room (optional)"
-                                  className="sk-input col-span-3 px-2.5 py-1 text-[11.5px]"
+                                  className={`sk-input px-2.5 py-1 text-[11.5px] ${
+                                    subjectHasBothComponents(subj) ? 'col-span-2' : 'col-span-3'
+                                  }`}
                                 />
+                                {subjectHasBothComponents(subj) && (
+                                  <select
+                                    value={sl.type}
+                                    onChange={(e) =>
+                                      updateDraftSlot(subj.id, sl.uid, {
+                                        type: e.target.value as SubjectComponent,
+                                      })
+                                    }
+                                    aria-label={`${subj.name} session type`}
+                                    className="sk-input px-2 py-1 text-[11.5px] font-bold"
+                                  >
+                                    <option value="class">Class</option>
+                                    <option value="lab">Lab</option>
+                                  </select>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -497,17 +561,60 @@ export function DayEditorSubjectDialog({
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Code (optional)
+                    Code (auto)
                   </span>
                   <input
                     type="text"
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                     maxLength={MAX_SUBJECT_CODE_LEN}
-                    placeholder="CS301"
+                    placeholder="Auto"
                     className="sk-input px-3 py-2 text-[13px] font-semibold uppercase"
                   />
                 </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(['class', 'lab'] as SubjectComponent[]).map((comp) => {
+                  const active = newComponents.includes(comp);
+                  const isLab = comp === 'lab';
+                  return (
+                    <button
+                      key={comp}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setError(null);
+                        setNewComponents((prev) =>
+                          prev.includes(comp)
+                            ? prev.filter((c) => c !== comp)
+                            : [...prev, comp]
+                        );
+                      }}
+                      className="cursor-pointer rounded-full px-3 py-1 text-[11.5px] font-bold transition-all"
+                      style={{
+                        background: active
+                          ? isLab
+                            ? 'var(--honey-bg)'
+                            : 'var(--sage-bg)'
+                          : 'var(--surface-2)',
+                        color: active
+                          ? isLab
+                            ? 'var(--honey-ink)'
+                            : 'var(--sage-d)'
+                          : 'var(--muted)',
+                        border: active
+                          ? isLab
+                            ? '1.6px solid var(--honey)'
+                            : '1.6px solid var(--sage-d)'
+                          : '1.5px dashed var(--border-soft)',
+                      }}
+                    >
+                      {active ? '✓ ' : ''}
+                      {isLab ? 'Lab' : 'Class'}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="grid grid-cols-3 gap-2">
@@ -616,8 +723,27 @@ export function DayEditorSubjectDialog({
                       onChange={(e) => updateNewSubjectSlot(idx, { room: e.target.value })}
                       maxLength={MAX_ROOM_LEN}
                       placeholder="Room (optional)"
-                      className="sk-input col-span-4 px-2.5 py-1 text-[11.5px]"
+                      className={`sk-input px-2.5 py-1 text-[11.5px] ${
+                        newComponents.includes('class') && newComponents.includes('lab')
+                          ? 'col-span-3'
+                          : 'col-span-4'
+                      }`}
                     />
+                    {newComponents.includes('class') && newComponents.includes('lab') && (
+                      <select
+                        value={slot.type || 'class'}
+                        onChange={(e) =>
+                          updateNewSubjectSlot(idx, {
+                            type: e.target.value as SubjectComponent,
+                          })
+                        }
+                        aria-label="Slot type"
+                        className="sk-input px-1.5 py-1 text-[11.5px] font-bold"
+                      >
+                        <option value="class">Class</option>
+                        <option value="lab">Lab</option>
+                      </select>
+                    )}
                   </div>
                 ))}
               </div>

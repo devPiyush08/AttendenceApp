@@ -17,6 +17,7 @@ import {
   buildYearlyHeatmap,
   CalItem,
   computeSubjectStats,
+  computeSubjectStatsByComponent,
   formatPct,
   formatTime12h,
   HeatmapCell,
@@ -30,6 +31,7 @@ import {
   statusTextColor,
   Subject,
   SubjectStats,
+  subjectHasBothComponents,
   toIsoDate,
   toMonDayIndex,
 } from '../lib/sketchbook';
@@ -357,12 +359,15 @@ export default function Dashboard() {
     ? 'var(--honey)'
     : 'var(--terra)';
 
-  const renderSubjectRow = (
-    item: { subject: Subject; stats: SubjectStats },
+  const renderSingleSubjectBar = (
+    key: string,
+    subjectId: string,
+    label: string,
+    stats: SubjectStats,
     isTodayBox: boolean,
-    idx: number
+    idx: number,
+    badge?: 'CLASS' | 'LAB'
   ) => {
-    const { subject, stats } = item;
     const isBelow = stats.hasData && stats.percentage < stats.target;
     const chipLabel = !stats.hasData
       ? 'No logs'
@@ -374,10 +379,10 @@ export default function Dashboard() {
 
     return (
       <button
-        key={subject.id}
+        key={key}
         type="button"
         onClick={() =>
-          navigate(`/subject/${subject.id}`, {
+          navigate(`/subject/${subjectId}`, {
             state: {
               from: 'dashboard',
               returnTo: '/',
@@ -388,7 +393,7 @@ export default function Dashboard() {
         className="grid cursor-pointer grid-cols-[minmax(96px,1.15fr)_1fr_50px_68px] items-center gap-2.5 py-2.5 text-left transition-opacity hover:opacity-80"
         style={{ borderTop: idx === 0 ? 'none' : '1px dashed var(--border-soft)' }}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           {isTodayBox && (
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -399,7 +404,19 @@ export default function Dashboard() {
               aria-hidden="true"
             />
           )}
-          <span className="serif truncate text-[15px] font-bold">{subject.name}</span>
+          <span className="serif truncate text-[15px] font-bold">{label}</span>
+          {badge && (
+            <span
+              className="shrink-0 rounded px-1 py-0.5 text-[8.5px] font-extrabold uppercase leading-none"
+              style={{
+                background: badge === 'LAB' ? 'var(--honey-bg)' : 'var(--sage-bg)',
+                color: badge === 'LAB' ? 'var(--honey-ink)' : 'var(--sage-d)',
+                border: `1px solid ${badge === 'LAB' ? 'var(--honey)' : 'var(--sage-d)'}`,
+              }}
+            >
+              {badge}
+            </span>
+          )}
         </div>
 
         <div
@@ -458,6 +475,25 @@ export default function Dashboard() {
         </span>
       </button>
     );
+  };
+
+  const renderSubjectRow = (
+    item: { subject: Subject; stats: SubjectStats },
+    isTodayBox: boolean,
+    idx: number
+  ) => {
+    const { subject, stats } = item;
+    if (subject.separateOnDashboard && subjectHasBothComponents(subject)) {
+      const classStats = computeSubjectStatsByComponent(subject, sessions, 'class');
+      const labStats = computeSubjectStatsByComponent(subject, sessions, 'lab');
+      return (
+        <React.Fragment key={subject.id}>
+          {renderSingleSubjectBar(`${subject.id}_class`, subject.id, subject.name, classStats, isTodayBox, idx, 'CLASS')}
+          {renderSingleSubjectBar(`${subject.id}_lab`, subject.id, subject.name, labStats, isTodayBox, idx + 1, 'LAB')}
+        </React.Fragment>
+      );
+    }
+    return renderSingleSubjectBar(subject.id, subject.id, subject.name, stats, isTodayBox, idx);
   };
 
   return (

@@ -176,7 +176,7 @@ export function AppShell({
         };
 
   return (
-    <div className="flex min-h-screen w-full" style={{ color: 'var(--ink)' }}>
+    <div className="flex min-h-screen w-full max-w-full overflow-x-clip" style={{ color: 'var(--ink)' }}>
       {/* Desktop Left Rail (78px matching Doodle Sketchbook template) */}
       <aside
         className="sticky top-0 z-20 hidden h-screen w-[78px] shrink-0 flex-col items-center gap-1.5 py-4 md:flex"
@@ -288,8 +288,8 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="relative mx-auto flex w-full max-w-[1140px] flex-col gap-2 px-4 pb-2.5 pt-3.5 md:flex-row md:items-center md:justify-between md:gap-3 md:px-8 md:pb-2.5 md:pt-4">
-          <div className="flex w-full items-start justify-between gap-2 md:w-auto md:flex-1 md:items-center">
+        <header className="relative mx-auto flex w-full max-w-[1140px] flex-col gap-2 px-3 pb-2.5 pt-3.5 sm:px-4 md:flex-row md:items-center md:justify-between md:gap-3 md:px-8 md:pb-2.5 md:pt-4">
+          <div className="flex w-full items-center justify-between gap-2 md:w-auto md:flex-1 md:items-center">
             <div className="min-w-0">
               {headerLeft ? (
                 headerLeft
@@ -321,8 +321,8 @@ export function AppShell({
                 </>
               ) : (
                 <>
-                  <h1 className="serif truncate text-[21px] leading-[1.12] md:text-[24px]">{title}</h1>
-                  <p className="mt-0.5 truncate text-[11.5px] font-medium" style={{ color: 'var(--muted)' }}>
+                  <h1 className="serif whitespace-nowrap text-[18px] leading-[1.12] sm:text-[21px] md:text-[24px]">{title}</h1>
+                  <p className="mt-0.5 truncate text-[11px] font-medium sm:text-[11.5px]" style={{ color: 'var(--muted)' }}>
                     {new Date().toLocaleDateString('en-US', {
                       weekday: 'short',
                       month: 'short',
@@ -334,14 +334,14 @@ export function AppShell({
             </div>
 
             {/* Compact mobile-only utility group aligned directly opposite the greeting */}
-            <div className="flex shrink-0 items-center gap-1.5 pt-0.5 md:hidden">
+            <div className="flex shrink-0 items-center gap-1 pt-0.5 sm:gap-1.5 md:hidden">
               {headerActions}
               {activeSemesters.length > 0 && (
                 <select
                   value={activeSemId}
                   onChange={(e) => selectSemester(e.target.value)}
                   aria-label="Semester"
-                  className="sk-input max-w-[104px] cursor-pointer truncate px-1.5 py-1 text-[11.5px] font-bold"
+                  className="sk-input max-w-[78px] cursor-pointer truncate px-1 py-1 text-[11px] font-bold sm:max-w-[104px] sm:px-1.5 sm:text-[11.5px]"
                   style={{
                     background: 'var(--sage-bg)',
                     color: 'var(--sage-d)',
@@ -361,7 +361,7 @@ export function AppShell({
                 type="button"
                 onClick={toggleTheme}
                 aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="grid h-8 w-8 cursor-pointer place-items-center rounded-full transition-transform active:translate-x-[1px] active:translate-y-[1px]"
+                className="grid h-7 w-7 cursor-pointer place-items-center rounded-full transition-transform active:translate-x-[1px] active:translate-y-[1px] sm:h-8 sm:w-8"
                 style={{
                   background: 'var(--surface)',
                   border: '1.8px solid var(--border)',
@@ -370,9 +370,9 @@ export function AppShell({
                 }}
               >
                 {theme === 'dark' ? (
-                  <Sun className="h-[15px] w-[15px]" />
+                  <Sun className="h-[14px] w-[14px] sm:h-[15px] sm:w-[15px]" />
                 ) : (
-                  <Moon className="h-[15px] w-[15px]" />
+                  <Moon className="h-[14px] w-[14px] sm:h-[15px] sm:w-[15px]" />
                 )}
               </button>
 
@@ -380,7 +380,7 @@ export function AppShell({
                 type="button"
                 onClick={() => navigate('/profile')}
                 aria-label="Open profile settings"
-                className="serif grid h-8 w-8 cursor-pointer place-items-center rounded-full text-[12px] font-bold transition-transform active:translate-x-[1px] active:translate-y-[1px]"
+                className="serif grid h-7 w-7 cursor-pointer place-items-center rounded-full text-[11px] font-bold transition-transform active:translate-x-[1px] active:translate-y-[1px] sm:h-8 sm:w-8 sm:text-[12px]"
                 style={{
                   background: 'var(--honey-bg)',
                   color: theme === 'dark' ? 'var(--honey-ink)' : '#2B2A24',
@@ -468,7 +468,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1140px] flex-1 px-4 pb-0 pt-2 md:px-8 md:pb-12">
+        <main className="mx-auto w-full min-w-0 max-w-[1140px] flex-1 px-3 pb-0 pt-2 sm:px-4 md:px-8 md:pb-12">
           {children}
           <div
             aria-hidden="true"

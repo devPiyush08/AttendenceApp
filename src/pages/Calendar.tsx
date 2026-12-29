@@ -1,12 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Edit3, Sun, Trash2 } from 'lucide-react';
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Edit3, Sun, Trash2, Upload } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { InfoButton, spawnSparkles, StickerTag } from '../components/SketchbookPrimitives';
 import { SessionDialog } from '../components/SessionDialog';
 import { CalItemDialog } from '../components/CalItemDialog';
 import { DayEditorSubjectDialog } from '../components/DayEditorSubjectDialog';
+import { ImportScheduleDialog, ScheduleImportMode } from '../components/ImportScheduleDialog';
 import { MonthPickerPopover } from '../components/MonthPickerPopover';
+import { detectConflicts } from '../lib/conflictDetection';
+import {
+  buildSubjectDedupKey,
+  groupEntriesBySubject,
+  ImportedScheduleEntry,
+  partitionMergeEntries,
+  recomputeComponentsFromSlots,
+} from '../lib/scheduleImport';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
@@ -26,6 +35,7 @@ import {
   formatDayDateLabel,
   formatPct,
   formatTime12h,
+  getSubjectComponents,
   isCalItemDoneOnDate,
   isCalItemSkippedOnDate,
   isDateOrDayHoliday,
@@ -35,6 +45,7 @@ import {
   Session,
   SessionStatus,
   statusTextColor,
+  SubjectComponent,
   WORKING_DAY_OVERRIDE_SUBTITLE,
 } from '../lib/sketchbook';
 
@@ -48,6 +59,10 @@ type TimelineEntry =
       subjectName: string;
       subjectCode?: string;
       room?: string;
+      slotStartTime?: string;
+      slotEndTime?: string;
+      slotRoom?: string;
+      component: SubjectComponent;
       status: SessionStatus;
       notify?: boolean;
       session?: Session;
@@ -61,6 +76,7 @@ type TimelineEntry =
       subjectId: string;
       subjectName: string;
       subjectCode?: string;
+      component: SubjectComponent;
       status: SessionStatus;
       notify?: boolean;
       session: Session;
@@ -86,6 +102,7 @@ export default function Calendar() {
     dataLoading,
     createSemester,
     addSubject,
+    updateSubject,
     removeSlotFromSubject,
     saveDaySchedule,
     markRegularSession,
@@ -105,9 +122,20 @@ export default function Calendar() {
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [selectedDay, setSelectedDay] = useState<number>(() => toMonDayIndex(new Date()));
   const [extraOpen, setExtraOpen] = useState(false);
+  const [sessionDialogMode, setSessionDialogMode] = useState<'add' | 'edit'>('add');
+  const [editingSession, setEditingSession] = useState<Session | null>(null);
+  const [editingSlotDefaults, setEditingSlotDefaults] = useState<{
+    subjectId: string;
+    timeSlot: string;
+    endTime?: string;
+    room?: string;
+    component: SubjectComponent;
+  } | null>(null);
   const [calDialogOpen, setCalDialogOpen] = useState(false);
   const [editingCalItem, setEditingCalItem] = useState<CalItem | null>(null);
   const [daySubjectOpen, setDaySubjectOpen] = useState(false);
+  const [focusDaySubjectId, setFocusDaySubjectId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [quickSemName, setQuickSemName] = useState('');
   const [creatingSem, setCreatingSem] = useState(false);
 
@@ -306,21 +334,39 @@ export default function Calendar() {
     const matchedSessionIds = new Set<string>();
 
     for (const subj of subjects) {
+      const defaultComp: SubjectComponent = getSubjectComponents(subj, sessions)[0] || 'class';
       const slots = (subj.schedule || []).filter((sl) => sl.day === selectedDay);
       slots.forEach((sl, slIdx) => {
         const regKey = buildRegularSessionKey(subj.id, selectedDateIso, sl.startTime);
         const sess =
-          mode === 'date' ? sessions.find((s) => s.id === regKey) : undefined;
+          mode === 'date'
+            ? sessions.find((s) => s.id === regKey) ||
+              sessions.find(
+                (s) =>
+                  !matchedSessionIds.has(s.id) &&
+                  s.date === selectedDateIso &&
+                  s.subjectId === subj.id &&
+                  s.type === 'regular' &&
+                  s.timeSlot === sl.startTime
+              )
+            : undefined;
         if (sess) matchedSessionIds.add(sess.id);
+        const slotComp: SubjectComponent =
+          sess?.component ||
+          (sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultComp);
         list.push({
           kind: 'regular',
           id: `${subj.id}_${sl.startTime}_${sl.endTime}_${slIdx}`,
-          timeSlot: sl.startTime,
-          endTime: sl.endTime,
+          timeSlot: sess?.timeSlot || sl.startTime,
+          endTime: sess?.endTime || sl.endTime,
           subjectId: subj.id,
           subjectName: subj.name,
           subjectCode: normalizeCourseCode(subj.code) || undefined,
-          room: sl.room,
+          room: sess?.room !== undefined ? sess.room : sl.room,
+          slotStartTime: sl.startTime,
+          slotEndTime: sl.endTime,
+          slotRoom: sl.room,
+          component: slotComp,
           status: sess ? sess.status : 'U',
           notify: sess?.notify,
           session: sess,
@@ -335,6 +381,8 @@ export default function Calendar() {
       );
       for (const s of unmatched) {
         const subj = subjects.find((x) => x.id === s.subjectId);
+        const fallbackComp: SubjectComponent =
+          s.component || getSubjectComponents(subj)[0] || 'class';
         if (s.type === 'extra') {
           list.push({
             kind: 'extra',
@@ -344,6 +392,7 @@ export default function Calendar() {
             subjectId: s.subjectId,
             subjectName: subj?.name || 'Extra class',
             subjectCode: subj ? normalizeCourseCode(subj.code) || undefined : undefined,
+            component: fallbackComp,
             status: s.status,
             notify: s.notify,
             session: s,
@@ -357,6 +406,7 @@ export default function Calendar() {
             subjectId: s.subjectId,
             subjectName: subj?.name || 'Regular class',
             subjectCode: subj ? normalizeCourseCode(subj.code) || undefined : undefined,
+            component: fallbackComp,
             status: s.status,
             notify: s.notify,
             session: s,
@@ -386,6 +436,149 @@ export default function Calendar() {
     return list.sort((a, b) => a.timeSlot.localeCompare(b.timeSlot));
   }, [subjects, sessions, calItems, mode, selectedDay, selectedDateIso]);
 
+  const conflictBadges = useMemo(() => {
+    const classEntries = entries
+      .filter(
+        (e): e is Extract<TimelineEntry, { kind: 'regular' | 'extra' }> =>
+          e.kind === 'regular' || e.kind === 'extra'
+      )
+      .map((e) => ({
+        id: e.id,
+        day: selectedDay,
+        startTime: e.timeSlot,
+        endTime: e.endTime,
+      }));
+    return detectConflicts(classEntries);
+  }, [entries, selectedDay]);
+
+  const handleImportSchedule = async (
+    imported: ImportedScheduleEntry[],
+    importMode: ScheduleImportMode
+  ) => {
+    if (!activeSemester) {
+      showToast({ message: 'Create a semester first before importing a schedule' });
+      return;
+    }
+
+    const existingByKey = new Map<string, (typeof subjects)[number]>();
+    for (const s of subjects) {
+      if (s.code) existingByKey.set(buildSubjectDedupKey(s.code, s.name), s);
+      existingByKey.set(`name:${s.name.trim().toLowerCase()}`, s);
+    }
+
+    const findMatchingSubject = (code: string | undefined, name: string) => {
+      if (code) {
+        const byCode = existingByKey.get(buildSubjectDedupKey(code, name));
+        if (byCode) return byCode;
+      }
+      return existingByKey.get(`name:${name.trim().toLowerCase()}`);
+    };
+
+    if (importMode === 'merge') {
+      const { toAdd, skippedCount } = partitionMergeEntries(subjects, imported);
+      if (toAdd.length === 0) {
+        showToast({ message: 'All classes are already in your schedule' });
+        return;
+      }
+
+      const grouped = groupEntriesBySubject(toAdd);
+      for (const group of grouped.values()) {
+        const existing = findMatchingSubject(group.code, group.name);
+        if (existing) {
+          const nextSchedule = [...(existing.schedule || []), ...group.slots];
+          await updateSubject(existing.id, {
+            name: existing.name,
+            code: existing.code || group.code,
+            semId: existing.semId,
+            targetPercentage: existing.targetPercentage,
+            baseA: existing.baseA ?? existing.presentCount ?? 0,
+            baseT: existing.baseT ?? existing.totalClasses ?? 0,
+            schedule: nextSchedule,
+            components: recomputeComponentsFromSlots(nextSchedule),
+          });
+        } else {
+          await addSubject({
+            name: group.name,
+            code: group.code,
+            semId: activeSemId,
+            targetPercentage: defaultTarget,
+            baseA: 0,
+            baseT: 0,
+            schedule: group.slots,
+            components: recomputeComponentsFromSlots(group.slots),
+          });
+        }
+      }
+
+      showToast({
+        message:
+          skippedCount > 0
+            ? `Imported ${toAdd.length} classes (skipped ${skippedCount} duplicate${
+                skippedCount === 1 ? '' : 's'
+              })`
+            : `Imported ${toAdd.length} classes`,
+      });
+      return;
+    }
+
+    // Replace mode: clear existing weekly slots (preserving subjects & attendance logs)
+    // and populate from the imported CSV, deduplicating by code or name and recomputing
+    // `components` strictly from the imported slots.
+    const grouped = groupEntriesBySubject(imported);
+    const matchedGroupKeys = new Set<string>();
+
+    for (const existing of subjects) {
+      let matchedKey: string | null = null;
+      const existingCodeKey = buildSubjectDedupKey(existing.code, existing.name);
+      const existingNameKey = `name:${existing.name.trim().toLowerCase()}`;
+      if (existing.code && grouped.has(existingCodeKey)) {
+        matchedKey = existingCodeKey;
+      } else if (grouped.has(existingNameKey)) {
+        matchedKey = existingNameKey;
+      } else {
+        for (const [gKey, gVal] of grouped.entries()) {
+          if (gVal.name.trim().toLowerCase() === existing.name.trim().toLowerCase()) {
+            matchedKey = gKey;
+            break;
+          }
+        }
+      }
+      const incoming = matchedKey ? grouped.get(matchedKey) : undefined;
+      if (matchedKey) matchedGroupKeys.add(matchedKey);
+      const nextSchedule = incoming ? incoming.slots : [];
+      await updateSubject(existing.id, {
+        name: existing.name,
+        code: existing.code || incoming?.code,
+        semId: existing.semId,
+        targetPercentage: existing.targetPercentage,
+        baseA: existing.baseA ?? existing.presentCount ?? 0,
+        baseT: existing.baseT ?? existing.totalClasses ?? 0,
+        schedule: nextSchedule,
+        components: incoming ? recomputeComponentsFromSlots(incoming.slots) : ['class'],
+      });
+    }
+
+    for (const [gKey, group] of grouped.entries()) {
+      if (matchedGroupKeys.has(gKey)) continue;
+      await addSubject({
+        name: group.name,
+        code: group.code,
+        semId: activeSemId,
+        targetPercentage: defaultTarget,
+        baseA: 0,
+        baseT: 0,
+        schedule: group.slots,
+        components: recomputeComponentsFromSlots(group.slots),
+      });
+    }
+
+    showToast({
+      message: `Replaced schedule with ${imported.length} ${
+        imported.length === 1 ? 'class' : 'classes'
+      }`,
+    });
+  };
+
   const handleMarkEntry = async (
     e: React.MouseEvent<HTMLButtonElement>,
     entry: Extract<TimelineEntry, { kind: 'regular' | 'extra' }>,
@@ -402,8 +595,9 @@ export default function Calendar() {
       await markRegularSession({
         subjectId: entry.subjectId,
         date: selectedDateIso,
-        timeSlot: entry.timeSlot,
+        timeSlot: entry.slotStartTime || entry.timeSlot,
         status: nextStatus,
+        component: entry.component,
       });
     }
   };
@@ -436,6 +630,24 @@ export default function Calendar() {
         mode === 'date'
           ? formatDayDateLabel(selectedDateIso)
           : `Weekly template · Every ${DAYS[selectedDay]}`
+      }
+      headerActions={
+        <button
+          type="button"
+          onClick={() => {
+            if (!requireSemester()) return;
+            setImportOpen(true);
+          }}
+          aria-label="Import schedule CSV"
+          className="sk-btn sk-btn-sage inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none whitespace-nowrap md:gap-1.5 md:px-3 md:py-1.5 md:text-[12px]"
+          style={{
+            border: '1.6px solid var(--border)',
+            boxShadow: 'var(--shadow-sm)',
+          }}
+        >
+          <Upload className="h-3 w-3 shrink-0 md:h-3.5 md:w-3.5" strokeWidth={2.3} />
+          <span>Import</span>
+        </button>
       }
     >
       {/* Big Bold Month Heading (clickable Quick Jump in Date mode) + Current Semester Switcher */}
@@ -700,36 +912,29 @@ export default function Calendar() {
       </div>
 
       {/* Compact Single-Line Action Bar: two add buttons + holiday toggle */}
-      <div className="mb-3 grid grid-cols-3 gap-1.5 sm:gap-2">
-        {mode === 'day' ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (!requireSemester()) return;
+      <div className="mb-3 grid grid-cols-[1.25fr_0.85fr_0.9fr] gap-1.5 sm:grid-cols-3 sm:gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            if (!requireSemester()) return;
+            if (mode === 'day') {
+              setFocusDaySubjectId(null);
               setDaySubjectOpen(true);
-            }}
-            className="sk-dashed-btn whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
-          >
-            <span className="sm:hidden">+ Subjects</span>
-            <span className="hidden sm:inline">+ / Manage Subjects</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              if (!requireSemester()) return;
+            } else {
               if (subjects.length === 0) {
-                showToast({ message: 'Add a subject first before logging an extra class' });
+                showToast({ message: 'Add a subject first before logging a class or lab' });
                 return;
               }
+              setEditingSession(null);
+              setEditingSlotDefaults(null);
+              setSessionDialogMode('add');
               setExtraOpen(true);
-            }}
-            className="sk-dashed-btn whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
-          >
-            <span className="sm:hidden">+ Class</span>
-            <span className="hidden sm:inline">+ Extra class</span>
-          </button>
-        )}
+            }
+          }}
+          className="sk-dashed-btn min-w-0 whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
+        >
+          + Class / Lab
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -737,10 +942,9 @@ export default function Calendar() {
             setEditingCalItem(null);
             setCalDialogOpen(true);
           }}
-          className="sk-dashed-btn whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
+          className="sk-dashed-btn min-w-0 whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
         >
-          <span className="sm:hidden">+ Task</span>
-          <span className="hidden sm:inline">+ Task / Lab</span>
+          + Task
         </button>
         <button
           type="button"
@@ -798,9 +1002,9 @@ export default function Calendar() {
           </p>
         </div>
       ) : entries.length === 0 ? null : (
-        <div className="relative pb-28 pl-6">
+        <div className="relative min-w-0 max-w-full pb-28 pl-4 sm:pl-6">
           <div
-            className="absolute bottom-28 left-[5px] top-3 w-[2px]"
+            className="absolute bottom-28 left-[3px] top-3 w-[2px] sm:left-[5px]"
             style={{ background: 'var(--border-soft)' }}
             aria-hidden="true"
           />
@@ -808,10 +1012,10 @@ export default function Calendar() {
           {entries.map((entry) => (
               <div
                 key={entry.id}
-                className="relative grid grid-cols-[54px_1fr] gap-2 py-2.5 sm:grid-cols-[58px_1fr] sm:gap-2.5 sm:py-3"
+                className="relative grid min-w-0 grid-cols-[44px_minmax(0,1fr)] gap-1.5 py-2.5 sm:grid-cols-[58px_minmax(0,1fr)] sm:gap-2.5 sm:py-3"
               >
                 <span
-                  className="absolute -left-[22px] top-[30px] h-[11px] w-[11px] rounded-full"
+                  className="absolute -left-[16px] top-[30px] h-[10px] w-[10px] rounded-full sm:-left-[22px] sm:h-[11px] sm:w-[11px]"
                   style={{
                     background: 'var(--surface-2)',
                     border: '2px solid var(--border)',
@@ -819,7 +1023,7 @@ export default function Calendar() {
                   aria-hidden="true"
                 />
                 <div
-                  className="tabular pt-2.5 text-[11.5px] font-bold"
+                  className="tabular pt-2.5 text-[10.5px] font-bold sm:text-[11.5px]"
                   style={{ color: 'var(--muted)' }}
                 >
                   {formatTime12h(entry.timeSlot).replace(' ', '\n').split('\n')[0]}
@@ -837,6 +1041,159 @@ export default function Calendar() {
                       hasPct && stats
                         ? statusTextColor(stats.percentage, stats.target)
                         : 'var(--muted)';
+                    const conflictTag = conflictBadges.get(entry.id);
+
+                    const isLab = entry.component === 'lab';
+                    const compBadge = (
+                      <span
+                        className={`sk-sticker-hang ${
+                          isLab ? 'sk-sticker-hang-lab' : 'sk-sticker-hang-class'
+                        }`}
+                        style={{ transform: 'rotate(-1.2deg)' }}
+                      >
+                        {isLab ? 'Lab' : 'Class'}
+                      </span>
+                    );
+
+                    if (mode === 'day') {
+                      const editBtn = (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusDaySubjectId(entry.subjectId);
+                            setDaySubjectOpen(true);
+                          }}
+                          aria-label={`Edit ${entry.subjectName} on ${DAYS[selectedDay]}`}
+                          className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border-0 bg-transparent transition-opacity hover:opacity-75"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                      const deleteBtn = (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeSlotFromSubject(entry.subjectId, selectedDay, entry.timeSlot);
+                          }}
+                          aria-label={`Remove ${entry.subjectName} from ${DAYS[selectedDay]}`}
+                          className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border-0 bg-transparent transition-opacity hover:opacity-75"
+                          style={{ color: 'var(--terra)' }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                      const timeMeta = (
+                        <p
+                          className="min-w-0 truncate text-xs sm:mt-0.5 sm:whitespace-normal sm:text-[11.5px]"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          {entry.endTime
+                            ? `${formatTime12h(entry.timeSlot)} – ${formatTime12h(entry.endTime)}`
+                            : formatTime12h(entry.timeSlot)}
+                          {entry.session?.room || (entry.kind === 'regular' ? entry.room : '')
+                            ? ` · ${entry.session?.room || (entry.kind === 'regular' ? entry.room : '')}`
+                            : ''}
+                          {stats ? ` · ${stats.attended}/${stats.total}` : ''}
+                        </p>
+                      );
+
+                      return (
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => openSubjectFromCalendar(entry.subjectId)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openSubjectFromCalendar(entry.subjectId);
+                            }
+                          }}
+                          className="flex cursor-pointer flex-col gap-2 rounded-[12px] p-2.5 transition-transform hover:-translate-y-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:p-3.5"
+                          style={{
+                            background: 'var(--surface)',
+                            border: '1.8px solid var(--border)',
+                            boxShadow: 'var(--shadow-sm)',
+                          }}
+                        >
+                          <div className="min-w-0 flex-1">
+                            {/* Row 1: Subject name + code (+ pct on sm+) on left; mobile pencil/bin on right */}
+                            <div className="flex items-start justify-between gap-1.5">
+                              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                                <span className="serif min-w-0 break-words text-[15px] font-bold hover:underline">
+                                  {entry.subjectName}
+                                </span>
+                                {entry.subjectCode && (
+                                  <span
+                                    className="rounded-md px-1.5 py-0.5 text-[9.5px] font-bold uppercase"
+                                    style={{
+                                      background: 'var(--surface-2)',
+                                      color: 'var(--muted)',
+                                      border: '1px solid var(--border-soft)',
+                                    }}
+                                  >
+                                    {entry.subjectCode}
+                                  </span>
+                                )}
+                                <span
+                                  className="tabular shrink-0 whitespace-nowrap rounded-[6px] px-1.5 py-0.5 text-[10px] font-extrabold sm:text-[11px]"
+                                  style={{
+                                    background: 'var(--surface-2)',
+                                    color: pctColor,
+                                    border: '1.2px solid var(--border-soft)',
+                                  }}
+                                  title="Current attendance percentage"
+                                >
+                                  {pctLabel}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
+                                {editBtn}
+                                {deleteBtn}
+                              </div>
+                            </div>
+
+                            {/* Desktop time meta */}
+                            <div className="hidden sm:block">{timeMeta}</div>
+                          </div>
+
+                          {/* Row 2 on mobile: time/room/count left, conflict + CLASS/LAB pill right */}
+                          <div className="flex items-center justify-between gap-2 sm:hidden">
+                            {timeMeta}
+                            <div className="flex shrink-0 items-center gap-1">
+                              {conflictTag && (
+                                <span
+                                  className="sk-mini-tag sk-mini-A tabular"
+                                  title={`Time conflict group ${conflictTag}`}
+                                  aria-label={`Time conflict ${conflictTag}`}
+                                >
+                                  {conflictTag}
+                                </span>
+                              )}
+                              {compBadge}
+                            </div>
+                          </div>
+
+                          {/* Desktop single-row right controls */}
+                          <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+                            {conflictTag && (
+                              <span
+                                className="sk-mini-tag sk-mini-A tabular"
+                                title={`Time conflict group ${conflictTag}`}
+                                aria-label={`Time conflict ${conflictTag}`}
+                              >
+                                {conflictTag}
+                              </span>
+                            )}
+                            {compBadge}
+                            {editBtn}
+                            {deleteBtn}
+                          </div>
+                        </div>
+                      );
+                    }
 
                     return (
                       <div
@@ -849,23 +1206,42 @@ export default function Calendar() {
                             openSubjectFromCalendar(entry.subjectId);
                           }
                         }}
-                        className={`relative cursor-pointer rounded-[12px] p-2.5 transition-transform hover:-translate-y-0.5 sm:p-3.5 ${
-                          mode === 'date' ? 'pt-5 sm:pt-6' : 'pt-4 sm:pt-5'
-                        }`}
+                        className="relative cursor-pointer rounded-[12px] p-2.5 pt-5 transition-transform hover:-translate-y-0.5 sm:p-3.5 sm:pt-5"
                         style={{
                           background: 'var(--surface)',
                           border: '1.8px solid var(--border)',
                           boxShadow: 'var(--shadow-sm)',
                         }}
                       >
-                        <div className="sk-sticker-stack">
-                          {mode === 'date' && <StickerTag status={entry.status} />}
-                          <span className="sk-sticker-hang">
-                            {entry.kind === 'extra' ? 'Extra' : 'Class'}
+                        <div
+                          className="sk-sticker-stack"
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                        >
+                          {conflictTag && (
+                            <span
+                              className="sk-mini-tag sk-mini-A tabular"
+                              title={`Time conflict group ${conflictTag}`}
+                              aria-label={`Time conflict ${conflictTag}`}
+                              style={{
+                                boxShadow: '2px 2px 0 rgba(0, 0, 0, 0.16)',
+                                transform: 'rotate(-2deg)',
+                              }}
+                            >
+                              {conflictTag}
+                            </span>
+                          )}
+                          <span
+                            className={`sk-sticker-hang ${
+                              isLab ? 'sk-sticker-hang-lab' : 'sk-sticker-hang-class'
+                            }`}
+                            style={{ transform: 'rotate(-1.2deg)' }}
+                          >
+                            {entry.kind === 'extra' ? (isLab ? 'Extra Lab' : 'Extra') : isLab ? 'Lab' : 'Class'}
                           </span>
+                          <StickerTag status={entry.status} />
                         </div>
 
-                        <div className="min-w-0 pr-8 sm:pr-16">
+                        <div className="min-w-0 pr-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="serif min-w-0 break-words text-[15px] font-bold hover:underline">
                               {entry.subjectName}
@@ -913,38 +1289,66 @@ export default function Calendar() {
                           </p>
                         </div>
 
-                        {mode === 'date' ? (
-                          <div className="mt-2 flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              {(['P', 'A', 'C'] as SessionStatus[]).map((st) => {
-                                const hasStatus =
-                                  entry.status === 'P' ||
-                                  entry.status === 'A' ||
-                                  entry.status === 'C';
-                                const isActive = entry.status === st;
-                                return (
-                                  <button
-                                    key={st}
-                                    type="button"
-                                    onClick={(e) => handleMarkEntry(e, entry, st)}
-                                    title={
-                                      isActive
-                                        ? 'Click again to clear'
-                                        : st === 'P'
-                                        ? 'Mark Present'
-                                        : st === 'A'
-                                        ? 'Mark Absent'
-                                        : 'Mark Cancelled'
-                                    }
-                                    className={`sk-btn px-2.5 py-1 text-[11px] transition-opacity ${
-                                      st === 'P' ? 'sk-btn-p' : st === 'A' ? 'sk-btn-a' : 'sk-btn-c'
-                                    } ${isActive ? 'sk-btn-active' : hasStatus ? 'opacity-40 hover:opacity-100' : ''}`}
-                                  >
-                                    {st === 'P' ? '✓ P' : st === 'A' ? '✗ A' : '⊘ C'}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            {(['P', 'A', 'C'] as SessionStatus[]).map((st) => {
+                              const hasStatus =
+                                entry.status === 'P' ||
+                                entry.status === 'A' ||
+                                entry.status === 'C';
+                              const isActive = entry.status === st;
+                              return (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  onClick={(e) => handleMarkEntry(e, entry, st)}
+                                  title={
+                                    isActive
+                                      ? 'Click again to clear'
+                                      : st === 'P'
+                                      ? 'Mark Present'
+                                      : st === 'A'
+                                      ? 'Mark Absent'
+                                      : 'Mark Cancelled'
+                                  }
+                                  className={`sk-btn px-2.5 py-1 text-[11px] transition-opacity ${
+                                    st === 'P' ? 'sk-btn-p' : st === 'A' ? 'sk-btn-a' : 'sk-btn-c'
+                                  } ${isActive ? 'sk-btn-active' : hasStatus ? 'opacity-40 hover:opacity-100' : ''}`}
+                                >
+                                  {st === 'P' ? '✓ P' : st === 'A' ? '✗ A' : '⊘ C'}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingSlotDefaults({
+                                  subjectId: entry.subjectId,
+                                  timeSlot:
+                                    entry.kind === 'regular' && entry.slotStartTime
+                                      ? entry.slotStartTime
+                                      : entry.timeSlot,
+                                  endTime: entry.endTime,
+                                  room: entry.kind === 'regular' ? entry.room : undefined,
+                                  component: entry.component,
+                                });
+                                if (entry.session) {
+                                  setEditingSession(entry.session);
+                                } else {
+                                  setEditingSession(null);
+                                }
+                                setSessionDialogMode('edit');
+                                setExtraOpen(true);
+                              }}
+                              aria-label={`Edit ${entry.subjectName} session`}
+                              className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg border-0 bg-transparent transition-opacity hover:opacity-75"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
                             {(entry.kind === 'extra' || (entry.isUnscheduled && entry.session)) && (
                               <button
                                 type="button"
@@ -953,27 +1357,14 @@ export default function Calendar() {
                                   if (entry.session) deleteSession(entry.session.id);
                                 }}
                                 aria-label={entry.kind === 'extra' ? 'Delete extra class' : 'Delete logged class'}
-                                className="cursor-pointer border-0 bg-transparent p-1"
+                                className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg border-0 bg-transparent transition-opacity hover:opacity-75"
                                 style={{ color: 'var(--terra)' }}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             )}
                           </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removeSlotFromSubject(entry.subjectId, selectedDay, entry.timeSlot);
-                            }}
-                            aria-label={`Remove ${entry.subjectName} from ${DAYS[selectedDay]}`}
-                            className="absolute right-2.5 top-2.5 cursor-pointer border-0 bg-transparent p-1"
-                            style={{ color: 'var(--terra)' }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        </div>
                       </div>
                     );
                   })()
@@ -1087,24 +1478,100 @@ export default function Calendar() {
 
       <SessionDialog
         open={extraOpen}
-        onOpenChange={setExtraOpen}
+        mode={sessionDialogMode}
+        onOpenChange={(open) => {
+          setExtraOpen(open);
+          if (!open) {
+            setEditingSession(null);
+            setEditingSlotDefaults(null);
+            setSessionDialogMode('add');
+          }
+        }}
         subjects={subjects}
+        defaultSubjectId={editingSlotDefaults?.subjectId}
         defaultDate={selectedDateIso}
-        defaultType="extra"
-        lockType="extra"
+        defaultTimeSlot={editingSlotDefaults?.timeSlot}
+        defaultEndTime={editingSlotDefaults?.endTime}
+        defaultRoom={editingSlotDefaults?.room}
+        defaultComponent={editingSlotDefaults?.component}
+        defaultType={editingSlotDefaults ? 'regular' : 'extra'}
         defaultStatus="U"
+        editing={editingSession}
         onSave={async (input) => {
-          await addExtraSession({
-            subjectId: input.subjectId,
-            date: input.date,
-            timeSlot: input.timeSlot,
-            endTime: input.endTime,
-            room: input.room,
-            type: 'extra',
-            status: input.status,
-            notify: input.notify,
-            note: input.note,
-          });
+          const origStart = input.originalTimeSlot || input.timeSlot;
+          if (input.sessionId) {
+            await updateSession(input.sessionId, {
+              date: input.date,
+              timeSlot: input.timeSlot,
+              endTime: input.endTime,
+              room: input.room,
+              type: input.type,
+              component: input.component,
+              status: input.status,
+              notify: input.notify,
+              note: input.note,
+            });
+          } else {
+            const overrideId = editingSlotDefaults
+              ? buildRegularSessionKey(input.subjectId, input.date, origStart)
+              : undefined;
+            await addExtraSession({
+              id: overrideId,
+              subjectId: input.subjectId,
+              date: input.date,
+              timeSlot: input.timeSlot,
+              endTime: input.endTime,
+              room: input.room,
+              type: editingSlotDefaults ? 'regular' : input.type,
+              component: input.component,
+              status: input.status,
+              notify: input.notify,
+              note: input.note,
+            });
+          }
+
+          if (input.applyToWeekly) {
+            const targetSubj = subjects.find((s) => s.id === input.subjectId);
+            if (targetSubj) {
+              const targetDay = toMonDayIndex(parseIsoDate(input.date));
+              const hasDuplicateSlot = (targetSubj.schedule || []).some(
+                (sl) =>
+                  sl.day === targetDay &&
+                  sl.startTime === input.timeSlot &&
+                  sl.startTime !== origStart
+              );
+              if (hasDuplicateSlot) {
+                showToast({
+                  message: `${targetSubj.name} already has a ${DAYS[targetDay]} slot at ${formatTime12h(input.timeSlot)}. Weekly schedule was not changed.`,
+                });
+              } else {
+                const nextSchedule = (targetSubj.schedule || []).map((sl) => {
+                  if (sl.day === targetDay && sl.startTime === origStart) {
+                    const updatedSlot = {
+                      day: sl.day,
+                      startTime: input.timeSlot,
+                      endTime: input.endTime || sl.endTime,
+                      ...(input.room ? { room: input.room } : {}),
+                      type: input.component || sl.type || 'class',
+                    };
+                    return updatedSlot;
+                  }
+                  return sl;
+                });
+                await updateSubject(targetSubj.id, {
+                  name: targetSubj.name,
+                  code: targetSubj.code,
+                  semId: targetSubj.semId,
+                  targetPercentage: targetSubj.targetPercentage,
+                  baseA: targetSubj.baseA ?? targetSubj.presentCount ?? 0,
+                  baseT: targetSubj.baseT ?? targetSubj.totalClasses ?? 0,
+                  schedule: nextSchedule,
+                  components: recomputeComponentsFromSlots(nextSchedule),
+                });
+              }
+            }
+          }
+
           if (input.date && input.date !== selectedDateIso) {
             const parsed = parseIsoDate(input.date);
             if (!Number.isNaN(parsed.getTime())) {
@@ -1136,11 +1603,15 @@ export default function Calendar() {
 
       <DayEditorSubjectDialog
         open={daySubjectOpen}
-        onOpenChange={setDaySubjectOpen}
+        onOpenChange={(open) => {
+          setDaySubjectOpen(open);
+          if (!open) setFocusDaySubjectId(null);
+        }}
         day={selectedDay}
         semesterName={activeSemester?.name || 'current semester'}
         defaultTarget={defaultTarget}
         subjects={subjects}
+        focusSubjectId={focusDaySubjectId}
         onSaveDaySchedule={saveDaySchedule}
         onCreateSubject={async (input) => {
           await addSubject({
@@ -1148,6 +1619,14 @@ export default function Calendar() {
             semId: activeSemId,
           });
         }}
+      />
+
+      <ImportScheduleDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        existingSubjects={subjects}
+        semesterName={activeSemester?.name}
+        onImport={handleImportSchedule}
       />
     </AppShell>
   );

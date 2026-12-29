@@ -39,11 +39,12 @@ service cloud.firestore {
     function isValidSlot(slot) {
       return slot is map
         && slot.keys().hasAll(['day', 'startTime', 'endTime'])
-        && slot.keys().hasOnly(['day', 'startTime', 'endTime', 'room'])
+        && slot.keys().hasOnly(['day', 'startTime', 'endTime', 'room', 'type'])
         && slot.day is number && slot.day >= 0 && slot.day <= 6
         && slot.startTime is string && slot.startTime.size() > 0 && slot.startTime.size() <= 10
         && slot.endTime is string && slot.endTime.size() > 0 && slot.endTime.size() <= 10
-        && (!('room' in slot) || (slot.room is string && slot.room.size() <= 40));
+        && (!('room' in slot) || (slot.room is string && slot.room.size() <= 40))
+        && (!('type' in slot) || slot.type in ['class', 'lab']);
     }
 
     function isValidUser(data) {
@@ -87,7 +88,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'semId', 'name', 'code', 'baseA', 'baseT',
           'totalClasses', 'presentCount', 'excusedCount', 'targetPercentage',
-          'schedule', 'createdAt', 'updatedAt'
+          'schedule', 'components', 'separateOnDashboard', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && (!('semId' in data) || (data.semId is string && data.semId.size() <= 128))
@@ -100,13 +101,15 @@ service cloud.firestore {
         && (!('excusedCount' in data) || (data.excusedCount is number && data.excusedCount >= 0))
         && data.targetPercentage is number && data.targetPercentage >= 0 && data.targetPercentage <= 100
         && (!('schedule' in data) || (data.schedule is list && data.schedule.size() <= 14 && (data.schedule.size() == 0 || isValidSlot(data.schedule[0]))))
+        && (!('components' in data) || (data.components is list && data.components.size() <= 2))
+        && (!('separateOnDashboard' in data) || data.separateOnDashboard is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidSession(data) {
       return data.keys().hasAll(['ownerId', 'subjectId', 'date', 'day', 'timeSlot', 'type', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'semId', 'subjectId', 'date', 'day', 'timeSlot', 'endTime', 'room', 'type', 'status', 'notify', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'semId', 'subjectId', 'date', 'day', 'timeSlot', 'endTime', 'room', 'type', 'component', 'status', 'notify', 'note', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && (!('semId' in data) || (data.semId is string && data.semId.size() <= 128))
         && data.subjectId is string && data.subjectId.size() <= 128 && isValidId(data.subjectId)
@@ -116,6 +119,7 @@ service cloud.firestore {
         && (!('endTime' in data) || (data.endTime is string && data.endTime.size() <= 10))
         && (!('room' in data) || (data.room is string && data.room.size() <= 40))
         && data.type in ['regular', 'extra']
+        && (!('component' in data) || data.component in ['class', 'lab'])
         && data.status in ['P', 'A', 'C', 'U']
         && (!('notify' in data) || data.notify is bool)
         && (!('note' in data) || (data.note is string && data.note.size() <= 500))
@@ -203,7 +207,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'name', 'code', 'baseA', 'baseT', 'targetPercentage', 'schedule', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'name', 'code', 'baseA', 'baseT', 'targetPercentage', 'schedule', 'components', 'separateOnDashboard', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['totalClasses', 'presentCount', 'excusedCount', 'updatedAt'])
           );
         allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId)
@@ -243,7 +247,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'subjectId', 'date', 'day', 'timeSlot', 'endTime', 'room', 'type', 'status', 'notify', 'note', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'subjectId', 'date', 'day', 'timeSlot', 'endTime', 'room', 'type', 'component', 'status', 'notify', 'note', 'updatedAt']);
         allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(sessionId)
           && existing().ownerId == request.auth.uid;
       }

@@ -112,38 +112,13 @@ export function CalItemDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{editing ? 'Edit Lab or Task' : 'Add Lab or Task'}</DialogTitle>
+          <DialogTitle>{editing ? 'Edit Task' : 'Add Task'}</DialogTitle>
           <DialogDescription>
-            Labs and tasks live on your calendar only — they never affect lecture attendance %.
+            Tasks and reminders live on your calendar only — they never affect attendance %.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-3.5">
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setKind('task')}
-              className={`sk-btn py-2 text-[12.5px] ${kind === 'task' ? 'sk-btn-active' : ''}`}
-              style={{
-                background: kind === 'task' ? 'var(--slate-bg)' : 'var(--surface-2)',
-                color: kind === 'task' ? 'var(--ink)' : 'var(--muted)',
-              }}
-            >
-              Task / Reminder
-            </button>
-            <button
-              type="button"
-              onClick={() => setKind('lab')}
-              className={`sk-btn py-2 text-[12.5px] ${kind === 'lab' ? 'sk-btn-active' : ''}`}
-              style={{
-                background: kind === 'lab' ? 'var(--honey-bg)' : 'var(--surface-2)',
-                color: kind === 'lab' ? 'var(--honey-ink)' : 'var(--muted)',
-              }}
-            >
-              Lab Session
-            </button>
-          </div>
-
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
               Title
@@ -153,7 +128,7 @@ export function CalItemDialog({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={MAX_CAL_TITLE_LEN}
-              placeholder={kind === 'lab' ? 'e.g. Networks Lab' : 'e.g. Submit OS assignment'}
+              placeholder="e.g. Submit OS assignment"
               className="sk-input px-3 py-2 text-[13px] font-medium"
               required
             />
@@ -242,7 +217,7 @@ export function CalItemDialog({
               <div className="pr-2">
                 <span className="block text-[12.5px] font-semibold">Notification reminder (optional)</span>
                 <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                  Get alerted for this {kind === 'lab' ? 'lab' : 'task'}
+                  Get alerted for this task
                 </span>
               </div>
               <button
@@ -299,8 +274,6 @@ export function CalItemDialog({
                   : 'Adding…'
                 : editing
                 ? 'Save Changes'
-                : kind === 'lab'
-                ? 'Add Lab'
                 : 'Add Task'}
             </button>
           </div>

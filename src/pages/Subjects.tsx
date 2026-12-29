@@ -17,6 +17,7 @@ import {
   computeSubjectStats,
   DAYS,
   formatPct,
+  getSubjectComponents,
   SessionStatus,
   toIsoDate,
   toMonDayIndex,
@@ -421,20 +422,36 @@ export default function Subjects() {
             );
             const showSticker = hasActiveStatus || Boolean(activeSlot) || hasPendingPastSession;
 
+            const subjectComps = getSubjectComponents(subject, sessions);
+
             return (
               <article
                 key={subject.id}
                 onClick={() => navigate(`/subject/${subject.id}`)}
-                className={`sk-card relative mt-1.5 flex cursor-pointer flex-col gap-3 transition-transform hover:-translate-y-0.5 ${
-                  showSticker && hasNoDays ? 'pt-7' : ''
-                }`}
+                className="sk-card relative mt-2 flex cursor-pointer flex-col gap-3 pt-6 transition-transform hover:-translate-y-0.5"
               >
-                {(showSticker || hasNoDays) && (
-                  <div className="sk-sticker-stack">
-                    {showSticker && <StickerTag status={hasActiveStatus ? currentStatus : 'U'} />}
-                    {hasNoDays && <span className="sk-sticker-hang">No days assigned</span>}
-                  </div>
-                )}
+                <div
+                  className="sk-sticker-stack"
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                >
+                  {subjectComps.map((comp) => (
+                    <span
+                      key={comp}
+                      className={`sk-sticker-hang ${
+                        comp === 'lab' ? 'sk-sticker-hang-lab' : 'sk-sticker-hang-class'
+                      }`}
+                      style={{ transform: 'rotate(-1.2deg)' }}
+                    >
+                      {comp === 'lab' ? 'Lab' : 'Class'}
+                    </span>
+                  ))}
+                  {hasNoDays && (
+                    <span className="sk-sticker-hang" style={{ transform: 'rotate(-1deg)' }}>
+                      No days
+                    </span>
+                  )}
+                  {showSticker && <StickerTag status={hasActiveStatus ? currentStatus : 'U'} />}
+                </div>
 
                 <div className="flex items-center gap-3.5">
                   <SketchRing
@@ -444,7 +461,7 @@ export default function Subjects() {
                     label={stats.hasData ? `${formatPct(stats.percentage)}%` : '—'}
                     target={stats.target}
                   />
-                  <div className="min-w-0 flex-1 pr-6">
+                  <div className="min-w-0 flex-1 pr-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h2 className="serif truncate text-[17px] leading-tight">{subject.name}</h2>
                       {subject.code && (
@@ -536,6 +553,7 @@ export default function Subjects() {
             endTime: input.endTime,
             room: input.room,
             type: input.type,
+            component: input.component,
             status: input.status,
             note: input.note,
             notify: input.notify,

@@ -7,24 +7,33 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import {
+  DAY_FULL,
+  getSubjectComponents,
   MAX_NOTE_LEN,
   MAX_ROOM_LEN,
+  parseIsoDate,
   Session,
   SessionStatus,
   SessionType,
   Subject,
+  SubjectComponent,
   toIsoDate,
+  toMonDayIndex,
 } from '../lib/sketchbook';
 
 interface SessionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  mode?: 'add' | 'edit';
   subjects: Subject[];
   defaultSubjectId?: string;
   defaultDate?: string;
   defaultTimeSlot?: string;
+  defaultEndTime?: string;
+  defaultRoom?: string;
   defaultStatus?: SessionStatus;
   defaultType?: SessionType;
+  defaultComponent?: SubjectComponent;
   lockType?: SessionType;
   editing?: Session | null;
   onSave: (input: {
@@ -32,24 +41,31 @@ interface SessionDialogProps {
     subjectId: string;
     date: string;
     timeSlot: string;
+    originalTimeSlot?: string;
     endTime?: string;
     room?: string;
     type: SessionType;
+    component?: SubjectComponent;
     status: SessionStatus;
     notify?: boolean;
     note?: string;
+    applyToWeekly?: boolean;
   }) => Promise<void>;
 }
 
 export function SessionDialog({
   open,
   onOpenChange,
+  mode,
   subjects,
   defaultSubjectId,
   defaultDate,
   defaultTimeSlot,
+  defaultEndTime,
+  defaultRoom,
   defaultStatus,
   defaultType = 'extra',
+  defaultComponent,
   lockType,
   editing,
   onSave,
@@ -60,13 +76,19 @@ export function SessionDialog({
   const [endTime, setEndTime] = useState('');
   const [room, setRoom] = useState('');
   const [type, setType] = useState<SessionType>(lockType || defaultType);
+  const [component, setComponent] = useState<SubjectComponent>('class');
   const [status, setStatus] = useState<SessionStatus>('U');
   const [note, setNote] = useState('');
   const [notify, setNotify] = useState(false);
+  const [applyToWeekly, setApplyToWeekly] = useState(false);
+  const [originalTimeSlot, setOriginalTimeSlot] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
-  const isLockedRegular = Boolean(editing && editing.type === 'regular');
+  const isEditMode = mode === 'edit' || Boolean(editing);
+  const isLockedRegular =
+    (Boolean(editing) && editing?.type === 'regular') ||
+    (isEditMode && !editing && defaultType === 'regular');
 
   useEffect(() => {
     if (!open) {
@@ -76,28 +98,52 @@ export function SessionDialog({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
     setError(null);
+    setApplyToWeekly(false);
     if (editing) {
+      const subj = subjects.find((s) => s.id === editing.subjectId);
       setSubjectId(editing.subjectId);
       setDate(editing.date);
       setTimeSlot(editing.timeSlot);
-      setEndTime(editing.endTime || '');
-      setRoom(editing.room || '');
+      setOriginalTimeSlot(defaultTimeSlot || editing.timeSlot);
+      setEndTime(editing.endTime || defaultEndTime || '');
+      setRoom(editing.room ?? defaultRoom ?? '');
       setType(editing.type);
+      setComponent(
+        editing.component || defaultComponent || getSubjectComponents(subj)[0] || 'class'
+      );
       setStatus(editing.status);
       setNote(editing.note || '');
       setNotify(Boolean(editing.notify));
     } else {
-      setSubjectId(defaultSubjectId || subjects[0]?.id || '');
+      const nextSubjId = defaultSubjectId || subjects[0]?.id || '';
+      const subj = subjects.find((s) => s.id === nextSubjId);
+      setSubjectId(nextSubjId);
       setDate(defaultDate || toIsoDate(new Date()));
       setTimeSlot(defaultTimeSlot || '11:00');
-      setEndTime('');
-      setRoom('');
+      setOriginalTimeSlot(defaultTimeSlot || '11:00');
+      setEndTime(defaultEndTime || '');
+      setRoom(defaultRoom || '');
       setType(lockType || defaultType);
+      setComponent(defaultComponent || getSubjectComponents(subj)[0] || 'class');
       setStatus(defaultStatus ?? 'U');
       setNote('');
       setNotify(false);
     }
-  }, [open, editing, defaultSubjectId, defaultDate, defaultTimeSlot, defaultStatus, defaultType, lockType, subjects]);
+  }, [open, editing, defaultSubjectId, defaultDate, defaultTimeSlot, defaultEndTime, defaultRoom, defaultStatus, defaultType, defaultComponent, lockType, subjects]);
+
+  const selectedSubject = subjects.find((s) => s.id === subjectId);
+  const selectedComponents = getSubjectComponents(selectedSubject);
+  const showComponentPicker =
+    selectedComponents.includes('class') && selectedComponents.includes('lab');
+  const activeComponent: SubjectComponent = showComponentPicker
+    ? component
+    : selectedComponents[0] || 'class';
+  const isLabSelected = activeComponent === 'lab';
+  const effectiveType: SessionType = isLabSelected
+    ? 'regular'
+    : isLockedRegular && editing
+    ? editing.type
+    : type;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,13 +164,16 @@ export function SessionDialog({
         sessionId: editing?.id,
         subjectId,
         date: isLockedRegular && editing ? editing.date : date,
-        timeSlot: isLockedRegular && editing ? editing.timeSlot : cleanStart,
+        timeSlot: cleanStart,
+        originalTimeSlot: originalTimeSlot || cleanStart,
         endTime: cleanEnd || undefined,
         room: room.trim().slice(0, MAX_ROOM_LEN),
-        type: isLockedRegular && editing ? editing.type : !editing && lockType ? lockType : type,
+        type: effectiveType,
+        component: activeComponent,
         status,
         notify,
         note: note.trim().slice(0, MAX_NOTE_LEN),
+        applyToWeekly: isEditMode && isLockedRegular ? applyToWeekly : false,
       });
       onOpenChange(false);
     } catch {
@@ -139,22 +188,38 @@ export function SessionDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {editing ? 'Edit Session' : type === 'extra' ? 'Add Extra Class' : 'Log Lecture'}
+            {isEditMode
+              ? isLabSelected
+                ? 'Edit Lab'
+                : 'Edit Class'
+              : isLabSelected
+              ? 'Add Lab'
+              : 'Add Class / Lab'}
           </DialogTitle>
           <DialogDescription>
-            Cancelled classes never affect attended or total counts.
+            {isEditMode
+              ? 'Changes apply to this date only.'
+              : 'Cancelled classes never affect attended or total counts.'}
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-3.5">
-          {!editing && (
+          {!isEditMode && (
             <label className="flex flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                 Subject
               </span>
               <select
                 value={subjectId}
-                onChange={(e) => setSubjectId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSubjectId(nextId);
+                  const nextSubj = subjects.find((s) => s.id === nextId);
+                  const nextComps = getSubjectComponents(nextSubj);
+                  const nextComp = nextComps[0] || 'class';
+                  setComponent(nextComp);
+                  if (nextComp === 'lab') setType('regular');
+                }}
                 className="sk-input px-3 py-2 text-[13px] font-semibold"
                 required
               >
@@ -184,14 +249,13 @@ export function SessionDialog({
           <div className="grid grid-cols-2 gap-2.5">
             <label className="flex flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                Start Time{isLockedRegular ? ' (Locked)' : ''}
+                Start Time
               </span>
               <input
                 type="time"
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value)}
-                disabled={isLockedRegular}
-                className="sk-input px-3 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
+                className="sk-input px-3 py-2 text-[13px]"
                 required
               />
             </label>
@@ -208,12 +272,6 @@ export function SessionDialog({
             </label>
           </div>
 
-          {isLockedRegular && (
-            <span className="-mt-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-              Date, start time, and type are locked on regular classes to keep schedule sync intact.
-            </span>
-          )}
-
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
               Room (optional)
@@ -228,13 +286,27 @@ export function SessionDialog({
             />
           </label>
 
-          {isLockedRegular ? null : !editing && lockType ? (
-            <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-              {lockType === 'extra'
-                ? 'One-time extra class on this date only. Manage regular classes in Day Editor.'
-                : 'Logs a regular session on this date.'}
-            </span>
-          ) : (
+          {showComponentPicker && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                Class / Lab
+              </span>
+              <select
+                value={component}
+                onChange={(e) => {
+                  const nextComp = e.target.value as SubjectComponent;
+                  setComponent(nextComp);
+                  if (nextComp === 'lab') setType('regular');
+                }}
+                className="sk-input px-3 py-2 text-[13px] font-semibold"
+              >
+                <option value="class">Class</option>
+                <option value="lab">Lab</option>
+              </select>
+            </label>
+          )}
+
+          {isLockedRegular || isLabSelected ? null : (
             <div className="flex flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                 Type
@@ -371,6 +443,34 @@ export function SessionDialog({
             )}
           </div>
 
+          {isEditMode && isLockedRegular && (
+            <label
+              className="flex cursor-pointer items-center justify-between gap-2.5 rounded-[11px] px-3 py-2.5"
+              style={{
+                background: applyToWeekly ? 'var(--sage-bg)' : 'var(--surface-2)',
+                border: applyToWeekly
+                  ? '1.6px solid var(--sage-d)'
+                  : '1.5px solid var(--border-soft)',
+              }}
+            >
+              <div className="min-w-0 pr-1">
+                <span className="block text-[12.5px] font-bold">
+                  Apply to all remaining {DAY_FULL[toMonDayIndex(parseIsoDate(date))]}s
+                </span>
+                <span className="block text-[10.5px] leading-snug" style={{ color: 'var(--muted)' }}>
+                  Updates this weekly slot in Day Editor and future dates. Past logged sessions stay unchanged.
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={applyToWeekly}
+                onClick={() => setApplyToWeekly((v) => !v)}
+                className={`sk-toggle ${applyToWeekly ? '' : 'off'}`}
+              />
+            </label>
+          )}
+
           {error && (
             <p className="rounded-[10px] px-3 py-2 text-[12px] font-semibold" style={{ background: 'var(--terra-bg)', color: 'var(--terra)' }}>
               {error}
@@ -390,7 +490,7 @@ export function SessionDialog({
               disabled={saving}
               className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]"
             >
-              {saving ? 'Saving…' : editing ? 'Save Session' : 'Add Session'}
+              {saving ? 'Saving…' : isEditMode ? 'Save Changes' : 'Add Session'}
             </button>
           </div>
         </form>

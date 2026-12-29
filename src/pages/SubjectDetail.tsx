@@ -19,15 +19,17 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
 import {
   canSkip,
-  computeSubjectStats,
+  computeSubjectStatsByComponent,
   DAYS,
   formatPct,
   formatShortDate,
   formatTime12h,
+  getSubjectComponents,
   needMore,
   Session,
   SessionStatus,
   statusTextColor,
+  subjectHasBothComponents,
 } from '../lib/sketchbook';
 
 export default function SubjectDetail() {
@@ -73,20 +75,27 @@ export default function SubjectDetail() {
   const [sessionDialogOpen, setSessionDialogOpen] = useState(false);
   const [editingSession, setEditingSession] = useState<Session | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'U' | 'P' | 'A' | 'C'>('all');
+  const [componentTab, setComponentTab] = useState<'class' | 'lab' | 'combined'>('combined');
   const [deleting, setDeleting] = useState(false);
 
   const subject = useMemo(() => subjects.find((s) => s.id === id) ?? null, [subjects, id]);
+  const hasBothComponents = subjectHasBothComponents(subject, sessions);
+  const activeComponentTab = hasBothComponents ? componentTab : 'combined';
 
   const subjectSessions = useMemo(
     () =>
       sessions
-        .filter((s) => s.subjectId === id)
+        .filter(
+          (s) =>
+            s.subjectId === id &&
+            (activeComponentTab === 'combined' || (s.component || 'class') === activeComponentTab)
+        )
         .sort((a, b) =>
           a.date === b.date
             ? b.timeSlot.localeCompare(a.timeSlot)
             : b.date.localeCompare(a.date)
         ),
-    [sessions, id]
+    [sessions, id, activeComponentTab]
   );
 
   const filterCounts = useMemo(() => {
@@ -137,8 +146,11 @@ export default function SubjectDetail() {
   }, [subjectSessions, historyFilter]);
 
   const stats = useMemo(
-    () => (subject ? computeSubjectStats(subject, sessions) : null),
-    [subject, sessions]
+    () =>
+      subject
+        ? computeSubjectStatsByComponent(subject, sessions, activeComponentTab)
+        : null,
+    [subject, sessions, activeComponentTab]
   );
 
   const simResult = useMemo(() => {
@@ -255,6 +267,93 @@ export default function SubjectDetail() {
       </div>
 
       <div className="flex flex-col gap-[15px]">
+        {/* 3-way segmented toggle + Dashboard split toggle (only when subject has both Class & Lab) */}
+        {hasBothComponents && (
+          <div className="flex flex-col gap-2">
+            <div
+              className="relative grid grid-cols-3 rounded-[12px] p-[3px]"
+              style={{
+                background: 'var(--surface-2)',
+                border: '1.5px solid var(--border)',
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-[3px] top-[3px] w-[calc(33.333%-2px)] rounded-[9px] transition-transform duration-200 ease-out"
+                style={{
+                  left: 3,
+                  transform:
+                    componentTab === 'class'
+                      ? 'translateX(0%)'
+                      : componentTab === 'lab'
+                      ? 'translateX(100%)'
+                      : 'translateX(200%)',
+                  background: 'var(--surface)',
+                  border: '1.5px solid var(--border)',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              />
+              {(
+                [
+                  { key: 'class', label: 'Class' },
+                  { key: 'lab', label: 'Lab' },
+                  { key: 'combined', label: 'Combined' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setComponentTab(opt.key)}
+                  className="relative z-10 cursor-pointer rounded-[9px] border-0 bg-transparent py-2 text-[12.5px] font-bold transition-colors active:translate-y-[1px]"
+                  style={{
+                    color: componentTab === opt.key ? 'var(--ink)' : 'var(--muted)',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              className="flex items-center justify-between gap-2 rounded-[11px] px-3 py-2"
+              style={{
+                background: 'var(--surface)',
+                border: '1.5px solid var(--border-soft)',
+              }}
+            >
+              <div className="min-w-0">
+                <span className="block text-[12px] font-bold">
+                  Count separately on Dashboard
+                </span>
+                <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                  {subject.separateOnDashboard
+                    ? 'Dashboard shows separate Class & Lab bars'
+                    : 'Off — Dashboard shows Combined %'}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(subject.separateOnDashboard)}
+                onClick={async () => {
+                  await updateSubject(subject.id, {
+                    name: subject.name,
+                    code: subject.code,
+                    semId: subject.semId,
+                    targetPercentage: subject.targetPercentage,
+                    baseA: subject.baseA ?? subject.presentCount ?? 0,
+                    baseT: subject.baseT ?? subject.totalClasses ?? 0,
+                    schedule: subject.schedule || [],
+                    components: getSubjectComponents(subject, sessions),
+                    separateOnDashboard: !subject.separateOnDashboard,
+                  });
+                }}
+                className={`sk-toggle ${subject.separateOnDashboard ? '' : 'off'}`}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Hero Card */}
         <section className="sk-card relative p-4 sm:p-5">
           <div className="flex items-center gap-4 sm:gap-5">
@@ -476,7 +575,17 @@ export default function SubjectDetail() {
                         </span>
                       </div>
                       <div className="flex flex-col">
-                        {group.items.map((sess, idx) => (
+                        {group.items.map((sess, idx) => {
+                          const matchingSlot =
+                            !sess.endTime || !sess.room
+                              ? (subject.schedule || []).find(
+                                  (sl) =>
+                                    sl.day === sess.day && sl.startTime === sess.timeSlot
+                                )
+                              : undefined;
+                          const displayEndTime = sess.endTime || matchingSlot?.endTime;
+                          const displayRoom = sess.room || matchingSlot?.room;
+                          return (
                           <div
                             key={sess.id}
                             className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 text-[12.5px]"
@@ -489,12 +598,12 @@ export default function SubjectDetail() {
                                 <span>
                                   {DAYS[sess.day]}, {formatShortDate(sess.date)}
                                 </span>
-                                <span className="font-medium" style={{ color: 'var(--muted)' }}>
+                                <span className="font-medium break-words" style={{ color: 'var(--muted)' }}>
                                   ·{' '}
-                                  {sess.endTime
-                                    ? `${formatTime12h(sess.timeSlot)} – ${formatTime12h(sess.endTime)}`
+                                  {displayEndTime
+                                    ? `${formatTime12h(sess.timeSlot)} – ${formatTime12h(displayEndTime)}`
                                     : formatTime12h(sess.timeSlot)}
-                                  {sess.room ? ` · ${sess.room}` : ''}
+                                  {displayRoom ? ` · ${displayRoom}` : ''}
                                 </span>
                                 {sess.type === 'extra' && (
                                   <span
@@ -502,6 +611,18 @@ export default function SubjectDetail() {
                                     style={{ background: 'var(--terra-bg)', color: 'var(--terra)' }}
                                   >
                                     Extra
+                                  </span>
+                                )}
+                                {hasBothComponents && (
+                                  <span
+                                    className={`sk-sticker-hang ${
+                                      sess.component === 'lab'
+                                        ? 'sk-sticker-hang-lab'
+                                        : 'sk-sticker-hang-class'
+                                    }`}
+                                    style={{ transform: 'none', boxShadow: 'none' }}
+                                  >
+                                    {sess.component === 'lab' ? 'Lab' : 'Class'}
                                   </span>
                                 )}
                               </div>
@@ -560,7 +681,8 @@ export default function SubjectDetail() {
                               </button>
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
@@ -591,6 +713,7 @@ export default function SubjectDetail() {
         subjects={subjects}
         defaultSubjectId={subject.id}
         defaultType="regular"
+        defaultComponent={activeComponentTab === 'lab' ? 'lab' : 'class'}
         defaultStatus="U"
         editing={editingSession}
         onSave={async (input) => {
@@ -601,6 +724,7 @@ export default function SubjectDetail() {
               endTime: input.endTime,
               room: input.room,
               type: input.type,
+              component: input.component,
               status: input.status,
               notify: input.notify,
               note: input.note,
@@ -613,6 +737,7 @@ export default function SubjectDetail() {
               endTime: input.endTime,
               room: input.room,
               type: input.type,
+              component: input.component,
               status: input.status,
               notify: input.notify,
               note: input.note,

@@ -1,5 +1,6 @@
 export type SessionStatus = 'P' | 'A' | 'C' | 'U';
 export type SessionType = 'regular' | 'extra';
+export type SubjectComponent = 'class' | 'lab';
 export type SemesterStatus = 'active' | 'archived' | 'bin';
 export type CalItemKind = 'lab' | 'task' | 'holiday';
 
@@ -30,6 +31,8 @@ export interface ScheduleSlot {
   startTime: string; // HH:MM
   endTime: string;   // HH:MM
   room?: string;
+  /** Optional component tag ('class' | 'lab'); defaults to 'class' for legacy slots */
+  type?: SubjectComponent;
 }
 
 export interface Semester {
@@ -55,6 +58,10 @@ export interface Subject {
   excusedCount?: number;
   targetPercentage: number;
   schedule?: ScheduleSlot[];
+  /** Optional additive tags indicating whether subject includes Class, Lab, or both. Defaults to ['class']. */
+  components?: SubjectComponent[];
+  /** Optional toggle to display Class and Lab progress separately on Dashboard. Defaults to false (Combined %). */
+  separateOnDashboard?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -70,6 +77,8 @@ export interface Session {
   endTime?: string; // HH:MM (optional, mainly for extra classes)
   room?: string;
   type: SessionType;
+  /** Optional additive component tag ('class' | 'lab'); defaults to 'class' for legacy sessions */
+  component?: SubjectComponent;
   status: SessionStatus;
   notify?: boolean;
   note?: string;
@@ -1536,6 +1545,157 @@ export function isDateOrDayHoliday(calItems: CalItem[], dateIso: string, dayIdx:
 
 export function normalizeCourseCode(code?: string): string {
   return (code || '').trim().toUpperCase();
+}
+
+/** Strict key for deduplicating/matching course codes (uppercase, stripped spaces & hyphens). */
+export function normalizeCourseCodeKey(code?: string): string {
+  return (code || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+}
+
+/**
+ * Safely resolves a subject's component tags ('class', 'lab', or both).
+ * If `subject.components` is missing/empty (legacy Firestore records), dynamically
+ * derives unique types from `subject.schedule` (and optional `sessions`),
+ * defaulting to `['class']` only when no `'lab'` entries exist.
+ */
+export function getSubjectComponents(
+  subject?: Pick<Subject, 'components' | 'schedule'> & { id?: string } | null,
+  sessions?: Pick<Session, 'subjectId' | 'component'>[]
+): SubjectComponent[] {
+  const raw = subject?.components;
+  if (Array.isArray(raw) && raw.length > 0) {
+    const out: SubjectComponent[] = [];
+    if (raw.includes('class')) out.push('class');
+    if (raw.includes('lab')) out.push('lab');
+    if (out.length > 0) return out;
+  }
+
+  const derived = new Set<SubjectComponent>();
+  if (subject && Array.isArray(subject.schedule)) {
+    for (const sl of subject.schedule) {
+      if (sl.type === 'lab') derived.add('lab');
+      else if (sl.type === 'class') derived.add('class');
+    }
+  }
+  if (subject?.id && Array.isArray(sessions)) {
+    for (const s of sessions) {
+      if (s.subjectId !== subject.id) continue;
+      if (s.component === 'lab') derived.add('lab');
+      else if (s.component === 'class') derived.add('class');
+    }
+  }
+
+  if (derived.size > 0) {
+    const out: SubjectComponent[] = [];
+    if (derived.has('class')) out.push('class');
+    if (derived.has('lab')) out.push('lab');
+    return out;
+  }
+
+  return ['class'];
+}
+
+export function subjectHasBothComponents(
+  subject?: (Pick<Subject, 'components' | 'schedule'> & { id?: string }) | null,
+  sessions?: Pick<Session, 'subjectId' | 'component'>[]
+): boolean {
+  const comps = getSubjectComponents(subject, sessions);
+  return comps.includes('class') && comps.includes('lab');
+}
+
+/**
+ * Generates a collision-safe uppercase course code (max 8 chars) from a subject name.
+ * Uses word initials plus short trailing letters, appending a numeric suffix if needed.
+ */
+export function generateCourseCode(
+  name: string,
+  existingSubjects: Pick<Subject, 'code'>[] = []
+): string {
+  const words = name
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  let base = '';
+  if (words.length === 0) {
+    base = 'SUBJ';
+  } else if (words.length === 1) {
+    base = words[0].slice(0, 6).toUpperCase();
+  } else {
+    const initials = words.map((w) => w[0]).join('').toUpperCase();
+    const lastTail = words[words.length - 1].slice(1, 3).toUpperCase();
+    base = (initials + lastTail).slice(0, 8);
+    if (base.length < 2) base = words.join('').slice(0, 6).toUpperCase();
+  }
+  base = base.slice(0, 8) || 'SUBJ';
+
+  const used = new Set(
+    existingSubjects.map((s) => normalizeCourseCodeKey(s.code)).filter(Boolean)
+  );
+  if (!used.has(base)) return base;
+
+  for (let n = 2; n <= 99; n++) {
+    const suffix = String(n);
+    const candidate = `${base.slice(0, 8 - suffix.length)}${suffix}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return base;
+}
+
+/**
+ * Computes attendance stats filtered by component ('class' | 'lab' | 'combined').
+ * For 'combined', delegates directly to computeSubjectStats.
+ */
+export function computeSubjectStatsByComponent(
+  subject: Subject,
+  sessions: Session[],
+  filter: 'class' | 'lab' | 'combined'
+): SubjectStats {
+  if (filter === 'combined') return computeSubjectStats(subject, sessions);
+
+  const comps = getSubjectComponents(subject);
+  const { baseA: subjBaseA, baseT: subjBaseT } = subjectBaseCounts(subject);
+  const includeBase = filter === 'class' ? comps.includes('class') : !comps.includes('class');
+  const baseA = includeBase ? subjBaseA : 0;
+  const baseT = includeBase ? subjBaseT : 0;
+
+  const subSessions = sessions.filter(
+    (s) => s.subjectId === subject.id && (s.component || 'class') === filter
+  );
+  let pCount = 0;
+  let aCount = 0;
+  let cCount = 0;
+  let uCount = 0;
+  for (const s of subSessions) {
+    if (s.status === 'P') pCount++;
+    else if (s.status === 'A') aCount++;
+    else if (s.status === 'C') cCount++;
+    else uCount++;
+  }
+  const attended = baseA + pCount;
+  const total = baseT + pCount + aCount;
+  const target =
+    typeof subject.targetPercentage === 'number' &&
+    Number.isFinite(subject.targetPercentage) &&
+    subject.targetPercentage >= 1 &&
+    subject.targetPercentage <= 100
+      ? subject.targetPercentage
+      : 75;
+  const percentage = total > 0 ? (attended / total) * 100 : 100;
+  return {
+    attended,
+    total,
+    cancelled: cCount,
+    pending: uCount,
+    percentage,
+    target,
+    baseA,
+    baseT,
+    hasData: total > 0,
+    canSkipCount: canSkip(attended, total, target),
+    needMoreCount: needMore(attended, total, target),
+  };
 }
 
 export function subjectMatchKey(subj: Pick<Subject, 'id' | 'code'>): string {

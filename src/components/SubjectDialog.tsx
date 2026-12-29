@@ -7,6 +7,8 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import {
+  generateCourseCode,
+  getSubjectComponents,
   MAX_SEMESTER_NAME_LEN,
   MAX_SUBJECT_CODE_LEN,
   MAX_SUBJECT_NAME_LEN,
@@ -14,6 +16,7 @@ import {
   Semester,
   Subject,
   subjectBaseCounts,
+  SubjectComponent,
 } from '../lib/sketchbook';
 
 interface SubjectDialogProps {
@@ -33,6 +36,8 @@ interface SubjectDialogProps {
     baseA: number;
     baseT: number;
     schedule: ScheduleSlot[];
+    components?: SubjectComponent[];
+    separateOnDashboard?: boolean;
   }) => Promise<void>;
 }
 
@@ -44,6 +49,7 @@ export function SubjectDialog({
   defaultSemId = '',
   onCreateSemester,
   editing,
+  existingSubjects = [],
   onSave,
 }: SubjectDialogProps) {
   const [name, setName] = useState('');
@@ -54,6 +60,8 @@ export function SubjectDialog({
   const [target, setTarget] = useState(String(defaultTarget));
   const [baseA, setBaseA] = useState(0);
   const [baseT, setBaseT] = useState(0);
+  const [components, setComponents] = useState<SubjectComponent[]>(['class']);
+  const [separateOnDashboard, setSeparateOnDashboard] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,6 +78,8 @@ export function SubjectDialog({
       setTarget(String(editing.targetPercentage ?? defaultTarget));
       setBaseA(base.baseA);
       setBaseT(base.baseT);
+      setComponents(getSubjectComponents(editing));
+      setSeparateOnDashboard(Boolean(editing.separateOnDashboard));
     } else {
       setName('');
       setCode('');
@@ -77,8 +87,17 @@ export function SubjectDialog({
       setTarget(String(defaultTarget));
       setBaseA(0);
       setBaseT(0);
+      setComponents(['class']);
+      setSeparateOnDashboard(false);
     }
   }, [open, editing, defaultTarget, defaultSemId]);
+
+  const toggleComponent = (comp: SubjectComponent) => {
+    setError(null);
+    setComponents((prev) =>
+      prev.includes(comp) ? prev.filter((c) => c !== comp) : [...prev, comp]
+    );
+  };
 
   const handleQuickCreateSem = async () => {
     if (!onCreateSemester || !newSemName.trim()) return;
@@ -98,11 +117,20 @@ export function SubjectDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
-    const normalizedCode = code.trim().toUpperCase().slice(0, MAX_SUBJECT_CODE_LEN);
     if (!trimmed) {
       setError('Please enter a subject name.');
       return;
     }
+    if (components.length === 0) {
+      setError('Select at least one type: Class or Lab.');
+      return;
+    }
+    const otherSubjects = editing
+      ? existingSubjects.filter((s) => s.id !== editing.id)
+      : existingSubjects;
+    const normalizedCode = code.trim()
+      ? code.trim().toUpperCase().slice(0, MAX_SUBJECT_CODE_LEN)
+      : generateCourseCode(trimmed, otherSubjects);
     if (baseA > baseT) {
       setError('Prior attended classes cannot exceed prior total classes.');
       return;
@@ -134,6 +162,11 @@ export function SubjectDialog({
         baseA: Math.max(0, Math.floor(Number(baseA) || 0)),
         baseT: Math.max(0, Math.floor(Number(baseT) || 0)),
         schedule: editing?.schedule ? editing.schedule.map((s) => ({ ...s })) : [],
+        components,
+        separateOnDashboard:
+          components.includes('class') && components.includes('lab')
+            ? separateOnDashboard
+            : false,
       });
       onOpenChange(false);
     } catch {
@@ -255,18 +288,94 @@ export function SubjectDialog({
                 className="text-[11px] font-bold uppercase tracking-wider"
                 style={{ color: 'var(--muted)' }}
               >
-                Code (optional)
+                Code (auto)
               </span>
               <input
                 type="text"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 maxLength={MAX_SUBJECT_CODE_LEN}
-                placeholder="CS301"
+                placeholder="Auto"
                 className="sk-input px-3 py-2 text-[13px] font-semibold uppercase"
               />
             </label>
           </div>
+
+          {/* Multi-select Class & Lab Chips */}
+          <div className="flex flex-col gap-1.5">
+            <span
+              className="text-[11px] font-bold uppercase tracking-wider"
+              style={{ color: 'var(--muted)' }}
+            >
+              Includes
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {(['class', 'lab'] as SubjectComponent[]).map((comp) => {
+                const active = components.includes(comp);
+                const isLab = comp === 'lab';
+                return (
+                  <button
+                    key={comp}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleComponent(comp)}
+                    className="cursor-pointer rounded-full px-3.5 py-1.5 text-[12px] font-bold transition-all active:translate-y-[1px]"
+                    style={{
+                      background: active
+                        ? isLab
+                          ? 'var(--honey-bg)'
+                          : 'var(--sage-bg)'
+                        : 'var(--surface-2)',
+                      color: active
+                        ? isLab
+                          ? 'var(--honey-ink)'
+                          : 'var(--sage-d)'
+                        : 'var(--muted)',
+                      border: active
+                        ? isLab
+                          ? '1.8px solid var(--honey)'
+                          : '1.8px solid var(--sage-d)'
+                        : '1.6px dashed var(--border-soft)',
+                      boxShadow: active ? 'var(--shadow-sm)' : 'none',
+                    }}
+                  >
+                    {active ? '✓ ' : ''}
+                    {isLab ? 'Lab' : 'Class'}
+                  </button>
+                );
+              })}
+              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                Pick Class, Lab, or both
+              </span>
+            </div>
+          </div>
+
+          {/* Optional Dashboard split toggle (shown in Edit Subject when subject has both Class & Lab) */}
+          {editing && components.includes('class') && components.includes('lab') && (
+            <label
+              className="flex cursor-pointer items-center justify-between gap-2 rounded-[11px] px-3 py-2"
+              style={{
+                background: 'var(--surface-2)',
+                border: '1.5px solid var(--border-soft)',
+              }}
+            >
+              <div className="min-w-0">
+                <span className="block text-[12px] font-bold">
+                  Count separately on Dashboard
+                </span>
+                <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                  Off = shows Combined % on Dashboard
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={separateOnDashboard}
+                onClick={() => setSeparateOnDashboard((v) => !v)}
+                className={`sk-toggle ${separateOnDashboard ? '' : 'off'}`}
+              />
+            </label>
+          )}
 
           <div className="grid grid-cols-3 gap-2.5">
             <label className="flex flex-col gap-1">

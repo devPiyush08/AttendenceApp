@@ -50,6 +50,7 @@ import {
   SessionStatus,
   SessionType,
   Subject,
+  SubjectComponent,
   toIsoDate,
   toMonDayIndex,
   parseIsoDate,
@@ -92,6 +93,8 @@ interface SketchbookDataContextType {
     baseA: number;
     baseT: number;
     schedule: ScheduleSlot[];
+    components?: SubjectComponent[];
+    separateOnDashboard?: boolean;
   }) => Promise<string | null>;
   updateSubject: (
     subjectId: string,
@@ -103,6 +106,8 @@ interface SketchbookDataContextType {
       baseA: number;
       baseT: number;
       schedule: ScheduleSlot[];
+      components?: SubjectComponent[];
+      separateOnDashboard?: boolean;
     }
   ) => Promise<void>;
   deleteSubject: (subjectId: string) => Promise<void>;
@@ -112,15 +117,18 @@ interface SketchbookDataContextType {
     date: string;
     timeSlot: string;
     status: SessionStatus;
+    component?: SubjectComponent;
     note?: string;
   }) => Promise<void>;
   addExtraSession: (input: {
+    id?: string;
     subjectId: string;
     date: string;
     timeSlot: string;
     endTime?: string;
     room?: string;
     type?: SessionType;
+    component?: SubjectComponent;
     status: SessionStatus;
     notify?: boolean;
     note?: string;
@@ -133,6 +141,7 @@ interface SketchbookDataContextType {
       endTime?: string;
       room?: string;
       type?: SessionType;
+      component?: SubjectComponent;
       status?: SessionStatus;
       notify?: boolean;
       note?: string;
@@ -210,6 +219,7 @@ function cleanSchedule(slots: ScheduleSlot[]): ScheduleSlot[] {
       };
       const room = (s.room || '').trim().slice(0, MAX_ROOM_LEN);
       if (room) cleaned.room = room;
+      if (s.type === 'lab' || s.type === 'class') cleaned.type = s.type;
       return cleaned;
     });
 }
@@ -784,6 +794,8 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       baseA: number;
       baseT: number;
       schedule: ScheduleSlot[];
+      components?: SubjectComponent[];
+      separateOnDashboard?: boolean;
     }): Promise<string | null> => {
       if (!user) return null;
       const name = input.name.trim().slice(0, MAX_SUBJECT_NAME_LEN);
@@ -793,6 +805,11 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       const baseA = Math.max(0, Math.min(baseT, Math.floor(input.baseA || 0)));
       const targetPercentage = Math.max(1, Math.min(100, Math.round(Number(input.targetPercentage) || 75)));
       const schedule = cleanSchedule(input.schedule);
+      const components =
+        Array.isArray(input.components) && input.components.length > 0
+          ? Array.from(new Set(input.components.filter((c): c is SubjectComponent => c === 'class' || c === 'lab')))
+          : undefined;
+      const separateOnDashboard = input.separateOnDashboard ? true : undefined;
       const id = makeDocId('subj');
       const chosenSemId = input.semId || activeSemId;
       if (!chosenSemId || !isValidFirestoreId(chosenSemId)) {
@@ -815,6 +832,8 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       };
       if (chosenSemId && isValidFirestoreId(chosenSemId)) docData.semId = chosenSemId;
       if (code) docData.code = code;
+      if (components && components.length > 0) docData.components = components;
+      if (separateOnDashboard) docData.separateOnDashboard = true;
 
       const optimisticSubj: Subject = {
         id,
@@ -829,6 +848,8 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         excusedCount: 0,
         targetPercentage,
         schedule,
+        ...(components && components.length > 0 ? { components } : {}),
+        ...(separateOnDashboard ? { separateOnDashboard: true } : {}),
       };
       setAllSubjects((prev) =>
         [...prev.filter((s) => s.id !== id), optimisticSubj].sort((a, b) =>
@@ -861,6 +882,8 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         baseA: number;
         baseT: number;
         schedule: ScheduleSlot[];
+        components?: SubjectComponent[];
+        separateOnDashboard?: boolean;
       }
     ) => {
       if (!user) return;
@@ -881,9 +904,60 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         schedule,
         updatedAt: serverTimestamp(),
       };
+      if (input.components !== undefined) {
+        const cleanedComps = Array.from(
+          new Set(input.components.filter((c): c is SubjectComponent => c === 'class' || c === 'lab'))
+        );
+        updates.components = cleanedComps.length > 0 ? cleanedComps : ['class'];
+      }
+      if (input.separateOnDashboard !== undefined) {
+        updates.separateOnDashboard = input.separateOnDashboard ? true : false;
+      }
       if (input.semId !== undefined) {
         updates.semId =
           input.semId && isValidFirestoreId(input.semId) ? input.semId : deleteField();
+      }
+
+      const prevSubject = allSubjects.find((s) => s.id === subjectId);
+      const cleanedComps =
+        input.components !== undefined
+          ? Array.from(
+              new Set(
+                input.components.filter(
+                  (c): c is SubjectComponent => c === 'class' || c === 'lab'
+                )
+              )
+            )
+          : undefined;
+      const nextComps =
+        cleanedComps !== undefined
+          ? cleanedComps.length > 0
+            ? cleanedComps
+            : (['class'] as SubjectComponent[])
+          : prevSubject?.components;
+
+      if (prevSubject) {
+        const optimisticSubj: Subject = {
+          ...prevSubject,
+          name,
+          code: code || undefined,
+          baseA,
+          baseT,
+          targetPercentage,
+          schedule,
+          ...(nextComps !== undefined ? { components: nextComps } : {}),
+          ...(input.separateOnDashboard !== undefined
+            ? { separateOnDashboard: Boolean(input.separateOnDashboard) }
+            : {}),
+          ...(input.semId !== undefined
+            ? { semId: input.semId && isValidFirestoreId(input.semId) ? input.semId : undefined }
+            : {}),
+        };
+        setAllSubjects((prev) =>
+          prev
+            .map((s) => (s.id === subjectId ? optimisticSubj : s))
+            .sort((a, b) => a.name.localeCompare(b.name))
+        );
       }
 
       try {
@@ -891,6 +965,14 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         bumpPending();
         showToast({ message: `Saved "${name}"` });
       } catch (err) {
+        if (prevSubject) {
+          setAllSubjects((prev) =>
+            prev
+              .map((s) => (s.id === subjectId ? prevSubject : s))
+              .sort((a, b) => a.name.localeCompare(b.name))
+          );
+        }
+        showToast({ message: `Could not save "${name}". Please try again.` });
         handleFirestoreError(
           err,
           OperationType.UPDATE,
@@ -898,7 +980,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         );
       }
     },
-    [user, bumpPending, showToast]
+    [user, allSubjects, bumpPending, showToast]
   );
 
   const deleteSubject = useCallback(
@@ -960,6 +1042,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       date: string;
       timeSlot: string;
       status: SessionStatus;
+      component?: SubjectComponent;
       note?: string;
     }) => {
       if (!user) return;
@@ -970,11 +1053,13 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       const note = (input.note || '').trim().slice(0, MAX_NOTE_LEN);
       const dayIdx = toMonDayIndex(parseIsoDate(input.date));
       const cleanSlot = input.timeSlot.trim().slice(0, 10);
+      const comp = input.component;
 
       const optimisticSess: Session = existing
         ? {
             ...existing,
             status: input.status,
+            ...(comp ? { component: comp } : {}),
             ...(input.note !== undefined ? { note: note || undefined } : {}),
           }
         : {
@@ -986,6 +1071,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
             day: dayIdx,
             timeSlot: cleanSlot,
             type: 'regular',
+            ...(comp ? { component: comp } : {}),
             status: input.status,
             ...(note ? { note } : {}),
           };
@@ -995,6 +1081,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (existing) {
         updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
           status: input.status,
+          ...(comp ? { component: comp } : {}),
           ...(input.note !== undefined ? { note: note || deleteField() } : {}),
           updatedAt: serverTimestamp(),
         }).catch((err) => {
@@ -1013,6 +1100,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
           updatedAt: serverTimestamp(),
         };
         if (activeSemId) data.semId = activeSemId;
+        if (comp) data.component = comp;
         if (note) data.note = note;
         setDoc(doc(db, 'users', uid, 'sessions', sessionId), data).catch((err) => {
           console.error('Background markRegularSession create failed:', err);
@@ -1059,12 +1147,14 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
 
   const addExtraSession = useCallback(
     async (input: {
+      id?: string;
       subjectId: string;
       date: string;
       timeSlot: string;
       endTime?: string;
       room?: string;
       type?: SessionType;
+      component?: SubjectComponent;
       status: SessionStatus;
       notify?: boolean;
       note?: string;
@@ -1077,7 +1167,9 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
           ? buildRegularSessionKey(input.subjectId, input.date, cleanTimeSlot)
           : '';
       const id =
-        detKey && !allSessions.some((s) => s.id === detKey)
+        input.id && isValidFirestoreId(input.id)
+          ? input.id
+          : detKey && !allSessions.some((s) => s.id === detKey)
           ? detKey
           : makeDocId(input.type === 'regular' ? 'reg' : 'ext');
       const note = (input.note || '').trim().slice(0, MAX_NOTE_LEN);
@@ -1098,6 +1190,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         updatedAt: serverTimestamp(),
       };
       if (activeSemId) data.semId = activeSemId;
+      if (input.component) data.component = input.component;
       if (endTime) data.endTime = endTime;
       if (room) data.room = room;
       if (note) data.note = note;
@@ -1113,17 +1206,33 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         ...(endTime ? { endTime } : {}),
         ...(room ? { room } : {}),
         type: input.type || 'extra',
+        ...(input.component ? { component: input.component } : {}),
         status: input.status,
         notify: Boolean(input.notify),
         ...(note ? { note } : {}),
       };
+      const prevSession = allSessions.find((s) => s.id === id);
       setAllSessions((prev) => [...prev.filter((s) => s.id !== id), optimisticSess]);
       bumpPending();
       showToast({ message: input.type === 'regular' ? 'Session logged' : 'Extra class added' });
 
-      setDoc(doc(db, 'users', uid, 'sessions', id), data).catch((err) => {
-        console.error('Background addExtraSession failed:', err);
-      });
+      try {
+        await setDoc(doc(db, 'users', uid, 'sessions', id), data);
+      } catch (err) {
+        console.error('addExtraSession failed:', err);
+        setAllSessions((prev) =>
+          prevSession
+            ? prev.map((s) => (s.id === id ? prevSession : s))
+            : prev.filter((s) => s.id !== id)
+        );
+        const code = (err as { code?: string })?.code;
+        showToast({
+          message:
+            code === 'permission-denied'
+              ? 'Permission denied while saving session. Check sync or rules.'
+              : 'Could not save session. Please try again.',
+        });
+      }
     },
     [user, allSessions, activeSemId, bumpPending, showToast]
   );
@@ -1137,6 +1246,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         endTime?: string;
         room?: string;
         type?: SessionType;
+        component?: SubjectComponent;
         status?: SessionStatus;
         notify?: boolean;
         note?: string;
@@ -1148,14 +1258,17 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       const prevStatus = existing?.status;
       const isRegularLocked = existing?.type === 'regular' || sessionId.startsWith('reg_');
       const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
-      // Lock date, timeSlot, and type on regular sessions so deterministic reg_{subjectId}_{date}_{time} keys never desync
+      // Lock date and type on regular sessions so deterministic reg_{subjectId}_{date}_{originalTime} keys stay linked to their slot.
+      // Allow timeSlot to be updated so single-day reschedules persist without duplicating cards.
       if (!isRegularLocked) {
         if (updates.date) {
           payload.date = updates.date.slice(0, 20);
           payload.day = toMonDayIndex(parseIsoDate(updates.date));
         }
-        if (updates.timeSlot) payload.timeSlot = updates.timeSlot.trim().slice(0, 10);
         if (updates.type) payload.type = updates.type;
+      }
+      if (updates.timeSlot) {
+        payload.timeSlot = updates.timeSlot.trim().slice(0, 10);
       }
       if (updates.endTime !== undefined) {
         const trimmedEnd = updates.endTime.trim().slice(0, 10);
@@ -1166,11 +1279,45 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         payload.room = trimmedRoom || deleteField();
       }
       if (updates.status) payload.status = updates.status;
+      if (updates.component === 'class' || updates.component === 'lab') {
+        payload.component = updates.component;
+      }
       if (typeof updates.notify === 'boolean') payload.notify = updates.notify;
       if (updates.note !== undefined) {
         const trimmed = updates.note.trim().slice(0, MAX_NOTE_LEN);
         payload.note = trimmed || deleteField();
       }
+      if (existing) {
+        const optimisticSess: Session = {
+          ...existing,
+          ...(!isRegularLocked && updates.date
+            ? {
+                date: updates.date.slice(0, 20),
+                day: toMonDayIndex(parseIsoDate(updates.date)),
+              }
+            : {}),
+          ...(!isRegularLocked && updates.type ? { type: updates.type } : {}),
+          ...(updates.timeSlot ? { timeSlot: updates.timeSlot.trim().slice(0, 10) } : {}),
+          ...(updates.endTime !== undefined
+            ? { endTime: updates.endTime.trim().slice(0, 10) || undefined }
+            : {}),
+          ...(updates.room !== undefined
+            ? { room: updates.room.trim().slice(0, MAX_ROOM_LEN) || undefined }
+            : {}),
+          ...(updates.status ? { status: updates.status } : {}),
+          ...(updates.component === 'class' || updates.component === 'lab'
+            ? { component: updates.component }
+            : {}),
+          ...(typeof updates.notify === 'boolean' ? { notify: updates.notify } : {}),
+          ...(updates.note !== undefined
+            ? { note: updates.note.trim().slice(0, MAX_NOTE_LEN) || undefined }
+            : {}),
+        };
+        setAllSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? optimisticSess : s))
+        );
+      }
+
       try {
         await updateDoc(doc(db, 'users', uid, 'sessions', sessionId), payload);
         bumpPending();
@@ -1188,6 +1335,9 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
             actionLabel: 'Undo',
             onAction: async () => {
               try {
+                setAllSessions((prev) =>
+                  prev.map((s) => (s.id === sessionId ? { ...s, status: prevStatus } : s))
+                );
                 await updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
                   status: prevStatus,
                   updatedAt: serverTimestamp(),
@@ -1201,6 +1351,12 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
           });
         }
       } catch (err) {
+        if (existing) {
+          setAllSessions((prev) =>
+            prev.map((s) => (s.id === sessionId ? existing : s))
+          );
+        }
+        showToast({ message: 'Could not update session. Please try again.' });
         handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/sessions/${sessionId}`);
       }
     },
@@ -1345,15 +1501,33 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
           (slotsBySubjectId[subj.id] || []).map((sl) => ({ ...sl, day }))
         ).sort((a, b) => a.startTime.localeCompare(b.startTime));
 
-        const prevKey = JSON.stringify(prevDay.map((s) => [s.startTime, s.endTime, s.room || '']));
-        const nextKey = JSON.stringify(nextDay.map((s) => [s.startTime, s.endTime, s.room || '']));
+        const prevKey = JSON.stringify(
+          prevDay.map((s) => [s.startTime, s.endTime, s.room || '', s.type || ''])
+        );
+        const nextKey = JSON.stringify(
+          nextDay.map((s) => [s.startTime, s.endTime, s.room || '', s.type || ''])
+        );
         if (prevKey === nextKey) continue;
 
         const merged = cleanSchedule([...otherDays, ...nextDay]);
-        batch.update(doc(db, 'users', uid, 'subjects', subj.id), {
+        const updatePayload: Record<string, unknown> = {
           schedule: merged,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (merged.length > 0) {
+          const seenTypes = new Set<SubjectComponent>();
+          for (const sl of merged) {
+            if (sl.type === 'lab') seenTypes.add('lab');
+            else if (sl.type === 'class') seenTypes.add('class');
+          }
+          if (seenTypes.size > 0) {
+            const ordered: SubjectComponent[] = [];
+            if (seenTypes.has('class')) ordered.push('class');
+            if (seenTypes.has('lab')) ordered.push('lab');
+            updatePayload.components = ordered;
+          }
+        }
+        batch.update(doc(db, 'users', uid, 'subjects', subj.id), updatePayload);
         changedCount += 1;
       }
 

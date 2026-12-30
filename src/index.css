@@ -126,6 +126,10 @@ html.dark,
     -webkit-tap-highlight-color: transparent;
   }
 
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html,
   body,
   #root {

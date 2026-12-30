@@ -7,9 +7,11 @@ import {
   recomputeComponentsFromSlots,
 } from '../scheduleImport';
 import {
+  addMonthsSafe,
   computeSubjectStatsByComponent,
   generateCourseCode,
   getSubjectComponents,
+  isWithinSemester,
   normalizeCourseCodeKey,
 } from '../sketchbook';
 
@@ -116,7 +118,7 @@ describe('scheduleImport (CSV)', () => {
 
     const badDay = parseAndValidateScheduleCsv(badDayCsv);
     expect(badDay.ok).toBe(false);
-    if (!badDay.ok) {
+    if ('error' in badDay) {
       expect(badDay.error).toContain("Row 4: invalid Day 'Funday'");
     }
 
@@ -127,7 +129,7 @@ describe('scheduleImport (CSV)', () => {
 
     const badTime = parseAndValidateScheduleCsv(badTimeCsv);
     expect(badTime.ok).toBe(false);
-    if (!badTime.ok) {
+    if ('error' in badTime) {
       expect(badTime.error).toContain('Row 2: End Time must be after Start Time');
     }
 
@@ -138,7 +140,7 @@ describe('scheduleImport (CSV)', () => {
 
     const equalTime = parseAndValidateScheduleCsv(equalTimeCsv);
     expect(equalTime.ok).toBe(false);
-    if (!equalTime.ok) {
+    if ('error' in equalTime) {
       expect(equalTime.error).toContain('End Time must be after Start Time');
     }
   });
@@ -297,5 +299,40 @@ describe('scheduleImport (CSV)', () => {
     expect(computeSubjectStatsByComponent(subj, sessions, 'lab').total).toBe(1);
     expect(computeSubjectStatsByComponent(subj, sessions, 'combined').attended).toBe(1);
     expect(computeSubjectStatsByComponent(subj, sessions, 'combined').total).toBe(2);
+  });
+});
+
+describe('semester date helpers & CSV weekend support', () => {
+  it('addMonthsSafe clamps month-end dates without timezone drift', () => {
+    expect(addMonthsSafe('2026-08-31', 6)).toBe('2027-02-28');
+    expect(addMonthsSafe('2027-08-31', 6)).toBe('2028-02-29'); // leap year
+    expect(addMonthsSafe('2026-01-15', 6)).toBe('2026-07-15');
+  });
+
+  it('isWithinSemester handles legacy semesters and inclusive boundaries', () => {
+    expect(isWithinSemester('2026-05-01', {})).toBe(true);
+    expect(isWithinSemester('2026-05-01', null)).toBe(true);
+    const sem = { startDate: '2026-08-01', endDate: '2026-12-31' };
+    expect(isWithinSemester('2026-07-31', sem)).toBe(false);
+    expect(isWithinSemester('2026-08-01', sem)).toBe(true);
+    expect(isWithinSemester('2026-12-31', sem)).toBe(true);
+    expect(isWithinSemester('2027-01-01', sem)).toBe(false);
+  });
+
+  it('supports Sat/Sun CSV rows (0=Mon..6=Sun) and silently skips incomplete template rows', () => {
+    const csv = [
+      'Day,Start Time (24-hr),End Time (24-hr),Subject Name,Course Code (Optional),Type,Room (Optional)',
+      'Sat,10:00,11:00,Weekend Seminar,SE101,Class,H1',
+      'Sun,14:00,15:00,Sunday Lab,SL101,Lab,L2',
+      'Sat,,,,',
+      'Sun,09:00,,',
+    ].join('\n');
+    const res = parseAndValidateScheduleCsv(csv);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.entries).toHaveLength(2);
+      expect(res.entries[0].day).toBe(5); // Sat in 0=Mon..6=Sun
+      expect(res.entries[1].day).toBe(6); // Sun in 0=Mon..6=Sun
+    }
   });
 });

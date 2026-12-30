@@ -39,6 +39,7 @@ import {
   isCalItemDoneOnDate,
   isCalItemSkippedOnDate,
   isDateOrDayHoliday,
+  isWithinSemester,
   isWorkingDayOverride,
   MAX_SEMESTER_NAME_LEN,
   normalizeCourseCode,
@@ -278,6 +279,7 @@ export default function Calendar() {
     () =>
       DAYS.map((_, idx) => {
         const dateIso = toIsoDate(weekDates[idx]);
+        const inWindow = isWithinSemester(dateIso, activeSemester);
         const isHol =
           mode === 'date'
             ? isDateOrDayHoliday(calItems, dateIso, idx)
@@ -296,7 +298,7 @@ export default function Calendar() {
               const regKey = buildRegularSessionKey(subj.id, dateIso, sl.startTime);
               const sess = sessions.find((s) => s.id === regKey);
               if (sess) matchedIds.add(sess.id);
-              if (!isHol && (!sess || sess.status === 'U')) unmarkedCount++;
+              if (inWindow && !isHol && (!sess || sess.status === 'U')) unmarkedCount++;
             }
           }
         }
@@ -306,7 +308,7 @@ export default function Calendar() {
             (s) => s.date === dateIso && !matchedIds.has(s.id)
           );
           classCount += unmatched.length;
-          if (!isHol) {
+          if (inWindow && !isHol) {
             unmarkedCount += unmatched.filter((s) => s.status === 'U').length;
           }
         }
@@ -650,9 +652,9 @@ export default function Calendar() {
         </button>
       }
     >
-      {/* Big Bold Month Heading (clickable Quick Jump in Date mode) + Current Semester Switcher */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="relative flex flex-wrap items-center gap-2.5">
+      {/* Big Bold Month Heading (clickable Quick Jump in Date mode) */}
+      <div className="mb-3 flex min-h-[34px] items-center justify-between gap-2">
+        <div className="relative flex min-w-0 items-center">
           {mode === 'date' ? (
             <>
               <button
@@ -661,9 +663,9 @@ export default function Calendar() {
                 onClick={() => setPickerOpen((o) => !o)}
                 aria-expanded={pickerOpen}
                 aria-haspopup="dialog"
-                className="group inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] py-0.5 pr-1 text-left transition-colors hover:opacity-85"
+                className="group inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-[10px] py-0.5 pr-1 text-left transition-colors hover:opacity-85"
               >
-                <h2 className="serif text-[25px] font-bold leading-none tracking-tight sm:text-[29px]">
+                <h2 className="serif truncate text-[25px] font-bold leading-none tracking-tight sm:text-[29px]">
                   {monthHeading}
                 </h2>
                 <ChevronDown
@@ -684,21 +686,21 @@ export default function Calendar() {
               />
             </>
           ) : (
-            <h2 className="serif text-[25px] font-bold leading-none tracking-tight sm:text-[29px]">
+            <h2 className="serif truncate text-[25px] font-bold leading-none tracking-tight sm:text-[29px]">
               {monthHeading}
             </h2>
           )}
-          {mode === 'date' && !isCurrentWeek && (
-            <button
-              type="button"
-              onClick={() => handleSelectPickerDate(new Date())}
-              className="sk-btn px-2.5 py-1 text-[11px]"
-              style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
-            >
-              ↩ Jump to Today
-            </button>
-          )}
         </div>
+        {mode === 'date' && !isCurrentWeek && (
+          <button
+            type="button"
+            onClick={() => handleSelectPickerDate(new Date())}
+            className="sk-btn shrink-0 whitespace-nowrap px-2.5 py-1 text-[11px]"
+            style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
+          >
+            ↩ Jump to Today
+          </button>
+        )}
       </div>
 
       {/* Gentle Inline Semester Banner when none exist (never hides calendar!) */}
@@ -781,7 +783,7 @@ export default function Calendar() {
       </div>
 
       {/* Week Navigation + Uniform Equal-Width 7-Day Strip (swipeable on mobile, arrows on md+) */}
-      <div className="mb-3 flex items-center gap-1.5 overflow-hidden">
+      <div className="mb-3 flex min-h-[68px] items-center gap-1.5 overflow-hidden">
         {mode === 'date' && (
           <button
             type="button"
@@ -846,7 +848,7 @@ export default function Calendar() {
                 onClick={() => setSelectedDay(idx)}
                 aria-current={dayIsToday ? 'date' : undefined}
                 title={dayIsToday ? (dayIsHoliday ? 'Today · Holiday' : 'Today') : dayIsHoliday ? 'Holiday' : undefined}
-                className="flex h-[58px] min-w-0 cursor-pointer flex-col items-center justify-center rounded-[11px] px-0.5 py-1 text-center text-[10px] font-bold transition-all active:translate-y-[1px] md:rounded-[12px] md:px-1 md:text-[10.5px]"
+                className="flex h-[60px] min-w-0 cursor-pointer flex-col items-center justify-center rounded-[11px] px-0.5 py-1 text-center text-[10px] font-bold transition-all active:translate-y-[1px] md:rounded-[12px] md:px-1 md:text-[10.5px]"
                 style={{
                   background: pillBg,
                   color: pillLabelColor,
@@ -912,7 +914,7 @@ export default function Calendar() {
       </div>
 
       {/* Compact Single-Line Action Bar: two add buttons + holiday toggle */}
-      <div className="mb-3 grid grid-cols-[1.25fr_0.85fr_0.9fr] gap-1.5 sm:grid-cols-3 sm:gap-2">
+      <div className="mb-3 grid min-h-[38px] grid-cols-[1.25fr_0.85fr_0.9fr] gap-1.5 sm:grid-cols-3 sm:gap-2">
         <button
           type="button"
           onClick={() => {
@@ -989,6 +991,21 @@ export default function Calendar() {
           </span>
         </button>
       </div>
+
+      {mode === 'date' &&
+        activeSemester &&
+        !isWithinSemester(selectedDateIso, activeSemester) && (
+          <div
+            className="mb-3 rounded-[10px] px-3 py-1.5 text-center text-[11.5px] font-semibold"
+            style={{
+              background: 'var(--surface-2)',
+              color: 'var(--honey-ink)',
+              border: '1.5px dashed var(--border-soft)',
+            }}
+          >
+            Outside the semester range
+          </div>
+        )}
 
       {/* Vertical Timeline */}
       {dataLoading ? (
@@ -1497,6 +1514,7 @@ export default function Calendar() {
         defaultType={editingSlotDefaults ? 'regular' : 'extra'}
         defaultStatus="U"
         editing={editingSession}
+        semesterEndDate={activeSemester?.endDate}
         onSave={async (input) => {
           const origStart = input.originalTimeSlot || input.timeSlot;
           if (input.sessionId) {

@@ -36,6 +36,7 @@ interface SessionDialogProps {
   defaultComponent?: SubjectComponent;
   lockType?: SessionType;
   editing?: Session | null;
+  semesterEndDate?: string;
   onSave: (input: {
     sessionId?: string;
     subjectId: string;
@@ -68,6 +69,7 @@ export function SessionDialog({
   defaultComponent,
   lockType,
   editing,
+  semesterEndDate,
   onSave,
 }: SessionDialogProps) {
   const [subjectId, setSubjectId] = useState('');
@@ -458,7 +460,9 @@ export function SessionDialog({
                   Apply to all remaining {DAY_FULL[toMonDayIndex(parseIsoDate(date))]}s
                 </span>
                 <span className="block text-[10.5px] leading-snug" style={{ color: 'var(--muted)' }}>
-                  Updates this weekly slot in Day Editor and future dates. Past logged sessions stay unchanged.
+                  {semesterEndDate
+                    ? `Updates this weekly slot in Day Editor through ${semesterEndDate}. Past logged sessions stay unchanged.`
+                    : 'Updates this weekly slot in Day Editor and future dates. Past logged sessions stay unchanged.'}
                 </span>
               </div>
               <button

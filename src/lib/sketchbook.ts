@@ -40,6 +40,10 @@ export interface Semester {
   ownerId: string;
   name: string;
   status: SemesterStatus;
+  /** Optional additive YYYY-MM-DD semester start date (leave undefined on legacy semesters) */
+  startDate?: string;
+  /** Optional additive YYYY-MM-DD semester end date (leave undefined on legacy semesters) */
+  endDate?: string;
   deletedAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -184,6 +188,40 @@ export function toIsoDate(date: Date): string {
 export function parseIsoDate(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y || 2026, (m || 1) - 1, d || 1);
+}
+
+/**
+ * Pure YYYY-MM-DD month addition with last-day clamping (zero UTC/IST timezone shift).
+ * Example: addMonthsSafe('2026-08-31', 6) -> '2027-02-28'.
+ */
+export function addMonthsSafe(dateStr: string, months: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || '').trim());
+  if (!m) return dateStr;
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const totalMonths = year * 12 + monthIdx + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIdx = ((totalMonths % 12) + 12) % 12;
+  const lastDay = new Date(targetYear, targetMonthIdx + 1, 0).getDate();
+  const clampedDay = Math.min(day, lastDay);
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonthIdx + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+/**
+ * Pure YYYY-MM-DD range check for a semester window.
+ * Legacy semesters where both startDate and endDate are undefined return true.
+ */
+export function isWithinSemester(
+  dateStr: string,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): boolean {
+  if (!semester) return true;
+  const { startDate, endDate } = semester;
+  if (!startDate && !endDate) return true;
+  if (startDate && dateStr < startDate) return false;
+  if (endDate && dateStr > endDate) return false;
+  return true;
 }
 
 export function addDays(date: Date, delta: number): Date {
@@ -355,7 +393,7 @@ export function buildRegularSessionKey(subjectId: string, date: string, timeSlot
   return `reg_${subjectId}_${date}_${timeSlot.replace(/[^0-9]/g, '')}`.slice(0, 120);
 }
 
-export type HeatmapState = 'holiday' | 'complete' | 'partial' | 'missed' | 'free' | 'before' | 'future';
+export type HeatmapState = 'holiday' | 'complete' | 'partial' | 'missed' | 'free' | 'before' | 'outside' | 'future';
 
 export interface HeatmapCell {
   date: string;
@@ -691,7 +729,8 @@ export function buildMonthlySplitHeatmap(
   sessions: Session[],
   calItems: CalItem[],
   semesterCreatedAt?: unknown,
-  monthsCount = 6
+  monthsCount = 6,
+  semesterWindow?: Pick<Semester, 'startDate' | 'endDate'> | null
 ): {
   months: HeatmapMonth[];
   cells: HeatmapCell[];
@@ -817,6 +856,32 @@ export function buildMonthlySplitHeatmap(
     const tasksTotal = tasks.length;
     const tasksDone = tasks.filter((t) => isCalItemDoneOnDate(t, iso)).length;
 
+    const hasLoggedPAC = daySessions.some(
+      (s) => s.status === 'P' || s.status === 'A' || s.status === 'C'
+    );
+    const inSemesterWindow = isWithinSemester(iso, semesterWindow);
+
+    if (!inSemesterWindow && !hasLoggedPAC) {
+      return {
+        date: iso,
+        dayNum: d.getDate(),
+        label: formatDayDateLabel(iso),
+        state: 'outside',
+        isHoliday: false,
+        isToday,
+        isFuture: false,
+        totalExpected: 0,
+        updatedCount: 0,
+        pendingClasses: 0,
+        p: 0,
+        a: 0,
+        c: 0,
+        tasksDone: 0,
+        tasksTotal: 0,
+        labsCount,
+      };
+    }
+
     const regKeys = new Set<string>();
     let regUpdated = 0;
     for (const subj of subjects) {
@@ -826,7 +891,7 @@ export function buildMonthlySplitHeatmap(
       for (const sl of slots) {
         const key = buildRegularSessionKey(subj.id, iso, sl.startTime);
         const match = daySessions.find((s) => s.id === key);
-        const appliesToDate = isToday || Boolean(match) || iso >= subjStart;
+        const appliesToDate = inSemesterWindow && (isToday || Boolean(match) || iso >= subjStart);
         if (!appliesToDate) continue;
         regKeys.add(key);
         if (match && match.status !== 'U') regUpdated++;
@@ -835,8 +900,9 @@ export function buildMonthlySplitHeatmap(
 
     const extraSessions = daySessions.filter((s) => !regKeys.has(s.id));
     const extraUpdated = extraSessions.filter((s) => s.status !== 'U').length;
-    const pendingClasses =
-      Math.max(0, regKeys.size - regUpdated) + Math.max(0, extraSessions.length - extraUpdated);
+    const pendingClasses = inSemesterWindow
+      ? Math.max(0, regKeys.size - regUpdated) + Math.max(0, extraSessions.length - extraUpdated)
+      : 0;
     const totalExpected = regKeys.size + extraSessions.length + tasksTotal;
     const updatedCount = regUpdated + extraUpdated + tasksDone;
     const hasExplicitActivity = daySessions.length > 0 || dateSpecificTasks.length > 0 || isHoliday;
@@ -945,7 +1011,8 @@ export function buildYearlyHeatmap(
   sessions: Session[],
   calItems: CalItem[],
   semesterCreatedAt?: unknown,
-  rangeMode: HeatmapRangeMode = 'current'
+  rangeMode: HeatmapRangeMode = 'current',
+  semesterWindow?: Pick<Semester, 'startDate' | 'endDate'> | null
 ): {
   months: HeatmapMonth[];
   cells: HeatmapCell[];
@@ -1067,6 +1134,32 @@ export function buildYearlyHeatmap(
     const tasksTotal = tasks.length;
     const tasksDone = tasks.filter((t) => isCalItemDoneOnDate(t, iso)).length;
 
+    const hasLoggedPAC = daySessions.some(
+      (s) => s.status === 'P' || s.status === 'A' || s.status === 'C'
+    );
+    const inSemesterWindow = isWithinSemester(iso, semesterWindow);
+
+    if (!inSemesterWindow && !hasLoggedPAC) {
+      return {
+        date: iso,
+        dayNum: d.getDate(),
+        label: formatDayDateLabel(iso),
+        state: 'outside',
+        isHoliday: false,
+        isToday,
+        isFuture: false,
+        totalExpected: 0,
+        updatedCount: 0,
+        pendingClasses: 0,
+        p: 0,
+        a: 0,
+        c: 0,
+        tasksDone: 0,
+        tasksTotal: 0,
+        labsCount,
+      };
+    }
+
     const regKeys = new Set<string>();
     let regUpdated = 0;
     for (const subj of subjects) {
@@ -1076,7 +1169,7 @@ export function buildYearlyHeatmap(
       for (const sl of slots) {
         const key = buildRegularSessionKey(subj.id, iso, sl.startTime);
         const match = daySessions.find((s) => s.id === key);
-        const appliesToDate = isToday || Boolean(match) || iso >= subjStart;
+        const appliesToDate = inSemesterWindow && (isToday || Boolean(match) || iso >= subjStart);
         if (!appliesToDate) continue;
         regKeys.add(key);
         if (match && match.status !== 'U') regUpdated++;
@@ -1085,8 +1178,9 @@ export function buildYearlyHeatmap(
 
     const extraSessions = daySessions.filter((s) => !regKeys.has(s.id));
     const extraUpdated = extraSessions.filter((s) => s.status !== 'U').length;
-    const pendingClasses =
-      Math.max(0, regKeys.size - regUpdated) + Math.max(0, extraSessions.length - extraUpdated);
+    const pendingClasses = inSemesterWindow
+      ? Math.max(0, regKeys.size - regUpdated) + Math.max(0, extraSessions.length - extraUpdated)
+      : 0;
     const totalExpected = regKeys.size + extraSessions.length + tasksTotal;
     const updatedCount = regUpdated + extraUpdated + tasksDone;
     const hasExplicitActivity = daySessions.length > 0 || dateSpecificTasks.length > 0 || isHoliday;

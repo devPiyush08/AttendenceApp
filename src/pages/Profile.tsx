@@ -33,6 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../components/ui/dialog';
+import { SemesterDialog } from '../components/SemesterDialog';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
@@ -89,6 +90,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
     lastSyncedLabel,
     syncNow,
     createSemester,
+    updateSemester,
     selectSemester,
     renameSemester,
     updateSemesterStatus,
@@ -181,6 +183,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
   const [newSemOpen, setNewSemOpen] = useState(false);
   const [newSemName, setNewSemName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [editingSemester, setEditingSemester] = useState<(typeof semesters)[number] | null>(null);
   const [renameText, setRenameText] = useState('');
   const [confirmDeleteSem, setConfirmDeleteSem] = useState<Semester | null>(null);
   const [confirmCleanUnassigned, setConfirmCleanUnassigned] = useState(false);
@@ -1132,6 +1135,16 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
                                 type="button"
                                 onClick={() => {
                                   setOpenMenuSemId(null);
+                                  setEditingSemester(s);
+                                }}
+                                className="cursor-pointer rounded-[8px] px-2.5 py-2 text-left text-[12.5px] font-semibold hover:opacity-80"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuSemId(null);
                                   setRenamingId(s.id);
                                   setRenameText(s.name);
                                 }}
@@ -1253,38 +1266,28 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
         )}
       </div>
 
-      {/* Add Semester Modal */}
-      <Dialog open={newSemOpen} onOpenChange={setNewSemOpen}>
-        <DialogContent className="sm:max-w-[380px]">
-          <DialogHeader>
-            <DialogTitle>New Semester</DialogTitle>
-            <DialogDescription>Group subjects and logs into a separate term.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreateSemester} className="mt-3 flex flex-col gap-3">
-            <input
-              type="text"
-              value={newSemName}
-              onChange={(e) => setNewSemName(e.target.value)}
-              maxLength={MAX_SEMESTER_NAME_LEN}
-              placeholder="e.g. Fall 2026 · Sem 5"
-              className="sk-input px-3 py-2 text-[13px]"
-              required
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setNewSemOpen(false)}
-                className="sk-btn px-4 py-2 text-[12.5px]"
-              >
-                Cancel
-              </button>
-              <button type="submit" className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]">
-                Create
-              </button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Add / Edit Semester Modal (with startDate/endDate defaults & range-shrink warning) */}
+      <SemesterDialog
+        open={newSemOpen || Boolean(editingSemester)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setNewSemOpen(false);
+            setEditingSemester(null);
+          }
+        }}
+        initialSemester={editingSemester}
+        onSave={async (val) => {
+          if (editingSemester) {
+            await updateSemester(editingSemester.id, val);
+          } else {
+            await createSemester(val.name, {
+              startDate: val.startDate,
+              endDate: val.endDate,
+            });
+            showToast({ message: `Created "${val.name}"` });
+          }
+        }}
+      />
 
       {/* Rename Semester Modal */}
       <Dialog open={Boolean(renamingId)} onOpenChange={(o) => !o && setRenamingId(null)}>

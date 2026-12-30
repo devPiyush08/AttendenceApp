@@ -74,10 +74,12 @@ service cloud.firestore {
 
     function isValidSemester(data) {
       return data.keys().hasAll(['ownerId', 'name', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'name', 'status', 'deletedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'status', 'startDate', 'endDate', 'deletedAt', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && data.name is string && data.name.size() > 0 && data.name.size() <= 120
         && data.status in ['active', 'archived', 'bin']
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 20))
+        && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 20))
         && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 50))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -187,7 +189,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'deletedAt', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'startDate', 'endDate', 'deletedAt', 'updatedAt']);
         allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(semId)
           && existing().ownerId == request.auth.uid;
       }

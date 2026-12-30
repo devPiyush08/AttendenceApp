@@ -78,7 +78,14 @@ interface SketchbookDataContextType {
   pendingCount: number;
   lastSyncedLabel: string;
   // Semester actions
-  createSemester: (name: string) => Promise<string | null>;
+  createSemester: (
+    name: string,
+    dates?: { startDate?: string; endDate?: string }
+  ) => Promise<string | null>;
+  updateSemester: (
+    semId: string,
+    patch: { name?: string; startDate?: string; endDate?: string }
+  ) => Promise<void>;
   selectSemester: (semId: string) => Promise<void>;
   renameSemester: (semId: string, name: string) => Promise<void>;
   updateSemesterStatus: (semId: string, status: SemesterStatus) => Promise<void>;
@@ -595,16 +602,23 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
   }, [user]);
 
   const createSemester = useCallback(
-    async (rawName: string): Promise<string | null> => {
+    async (
+      rawName: string,
+      dates?: { startDate?: string; endDate?: string }
+    ): Promise<string | null> => {
       if (!user) return null;
       const name = rawName.trim().slice(0, MAX_SEMESTER_NAME_LEN);
       if (!name) return null;
+      const startDate = dates?.startDate?.trim() || undefined;
+      const endDate = dates?.endDate?.trim() || undefined;
       const id = makeDocId('sem');
       const optimisticSem: Semester = {
         id,
         ownerId: user.uid,
         name,
         status: 'active',
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {}),
       };
       setSemesters((prev) =>
         [...prev.filter((s) => s.id !== id), optimisticSem].sort((a, b) =>
@@ -615,21 +629,86 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       writeStoredString(activeSemStorageKey(user.uid), id);
       bumpPending();
 
-      setDoc(doc(db, 'users', user.uid, 'semesters', id), {
+      const payload: Record<string, unknown> = {
         ownerId: user.uid,
         name,
         status: 'active',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      }).catch((err) => {
+      };
+      if (startDate) payload.startDate = startDate;
+      if (endDate) payload.endDate = endDate;
+
+      setDoc(doc(db, 'users', user.uid, 'semesters', id), payload).catch((err) => {
         console.error('Background createSemester failed:', err);
+        showToast({ message: `Could not sync semester "${name}" yet` });
       });
       savePreferences({ activeSemId: id }).catch((err) => {
         console.error('Background activeSemId preference failed:', err);
       });
       return id;
     },
-    [user, bumpPending, savePreferences]
+    [user, bumpPending, savePreferences, showToast]
+  );
+
+  const updateSemester = useCallback(
+    async (
+      semId: string,
+      patch: { name?: string; startDate?: string; endDate?: string }
+    ) => {
+      if (!user) return;
+      const prevSem = semesters.find((s) => s.id === semId);
+      if (!prevSem) return;
+
+      const nextName =
+        patch.name !== undefined
+          ? patch.name.trim().slice(0, MAX_SEMESTER_NAME_LEN)
+          : prevSem.name;
+      if (!nextName) return;
+
+      const nextStart =
+        patch.startDate !== undefined ? patch.startDate.trim() || undefined : prevSem.startDate;
+      const nextEnd =
+        patch.endDate !== undefined ? patch.endDate.trim() || undefined : prevSem.endDate;
+
+      const optimistic: Semester = {
+        ...prevSem,
+        name: nextName,
+        startDate: nextStart,
+        endDate: nextEnd,
+      };
+      setSemesters((prev) =>
+        prev
+          .map((s) => (s.id === semId ? optimistic : s))
+          .sort((a, b) => a.name.localeCompare(b.name))
+      );
+
+      const payload: Record<string, unknown> = {
+        name: nextName,
+        updatedAt: serverTimestamp(),
+      };
+      if (patch.startDate !== undefined) {
+        payload.startDate = nextStart || deleteField();
+      }
+      if (patch.endDate !== undefined) {
+        payload.endDate = nextEnd || deleteField();
+      }
+
+      try {
+        await updateDoc(doc(db, 'users', user.uid, 'semesters', semId), payload);
+        bumpPending();
+        showToast({ message: `Saved "${nextName}"` });
+      } catch (err) {
+        setSemesters((prev) =>
+          prev
+            .map((s) => (s.id === semId ? prevSem : s))
+            .sort((a, b) => a.name.localeCompare(b.name))
+        );
+        showToast({ message: `Could not update "${nextName}". Please try again.` });
+        handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/semesters/${semId}`);
+      }
+    },
+    [user, semesters, bumpPending, showToast]
   );
 
   const selectSemester = useCallback(
@@ -2297,6 +2376,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         pendingCount,
         lastSyncedLabel,
         createSemester,
+        updateSemester,
         selectSemester,
         renameSemester,
         updateSemesterStatus,

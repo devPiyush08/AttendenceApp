@@ -43,6 +43,7 @@ const HEATMAP_STYLES: Record<HeatmapState, { bg: string; border: string; label: 
   missed: { bg: 'var(--hm-missed)', border: 'var(--border)', label: 'Pending', text: 'var(--terra)' },
   free: { bg: 'var(--hm-free)', border: 'var(--border-soft)', label: 'No classes', text: 'var(--muted)' },
   before: { bg: 'var(--hm-free)', border: 'var(--border-soft)', label: 'Inactive', text: 'var(--muted)' },
+  outside: { bg: 'transparent', border: 'var(--border-soft)', label: 'Outside semester', text: 'var(--muted)' },
   future: { bg: 'transparent', border: 'var(--border-soft)', label: 'Upcoming', text: 'var(--muted)' },
 };
 
@@ -271,8 +272,16 @@ export default function Dashboard() {
   }, [calItems, todaysClasses, todayIso, todayIdx]);
 
   const heatmap = useMemo(
-    () => buildYearlyHeatmap(subjects, sessions, calItems, activeSemester?.createdAt, heatmapRange),
-    [subjects, sessions, calItems, activeSemester?.createdAt, heatmapRange]
+    () =>
+      buildYearlyHeatmap(
+        subjects,
+        sessions,
+        calItems,
+        activeSemester?.createdAt,
+        heatmapRange,
+        activeSemester
+      ),
+    [subjects, sessions, calItems, activeSemester, heatmapRange]
   );
 
   // Scroll smoothly to current month on the right on mobile

@@ -332,6 +332,15 @@ export function parseAndValidateScheduleCsv(raw: string): ScheduleParseResult {
       const cell = (idx: number) => (idx >= 0 ? (row.cells[idx] ?? '').trim() : '');
 
       const rawDay = cell(cols.day);
+      const rawStart = cell(cols.startTime);
+      const rawEnd = cell(cols.endTime);
+      const rawSubject = cell(cols.subject);
+
+      // Silently skip blank/incomplete template rows (e.g., empty Sat/Sun rows)
+      if (!rawSubject || !rawStart || !rawEnd) {
+        continue;
+      }
+
       const day = parseDayValue(rawDay);
       if (day === null) {
         return {
@@ -342,25 +351,19 @@ export function parseAndValidateScheduleCsv(raw: string): ScheduleParseResult {
         };
       }
 
-      const rawStart = cell(cols.startTime);
       const startTime = normalizeTime24h(rawStart);
       if (!startTime) {
         return {
           ok: false,
-          error: rawStart
-            ? `Row ${r}: invalid Start Time '${rawStart}' (use 24-hr HH:MM)`
-            : `Row ${r}: missing Start Time (use 24-hr HH:MM)`,
+          error: `Row ${r}: invalid Start Time '${rawStart}' (use 24-hr HH:MM)`,
         };
       }
 
-      const rawEnd = cell(cols.endTime);
       const endTime = normalizeTime24h(rawEnd);
       if (!endTime) {
         return {
           ok: false,
-          error: rawEnd
-            ? `Row ${r}: invalid End Time '${rawEnd}' (use 24-hr HH:MM)`
-            : `Row ${r}: missing End Time (use 24-hr HH:MM)`,
+          error: `Row ${r}: invalid End Time '${rawEnd}' (use 24-hr HH:MM)`,
         };
       }
 
@@ -371,13 +374,6 @@ export function parseAndValidateScheduleCsv(raw: string): ScheduleParseResult {
         };
       }
 
-      const rawSubject = cell(cols.subject);
-      if (!rawSubject) {
-        return {
-          ok: false,
-          error: `Row ${r}: missing Subject Name`,
-        };
-      }
       const subject = rawSubject.slice(0, MAX_SUBJECT_NAME_LEN);
 
       const rawCode = cell(cols.code);

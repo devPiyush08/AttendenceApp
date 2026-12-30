@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import { FolderPlus } from 'lucide-react';
 import { CornerPlaneDoodle, CornerSparkleDoodle } from './SketchbookPrimitives';
-import { MAX_SEMESTER_NAME_LEN } from '../lib/sketchbook';
+import { addMonthsSafe, MAX_SEMESTER_NAME_LEN, toIsoDate } from '../lib/sketchbook';
 
 interface SemesterGateCardProps {
-  onCreateSemester: (name: string) => Promise<string | null>;
+  onCreateSemester: (
+    name: string,
+    dates?: { startDate?: string; endDate?: string }
+  ) => Promise<string | null>;
 }
 
 export function SemesterGateCard({ onCreateSemester }: SemesterGateCardProps) {
@@ -17,7 +20,11 @@ export function SemesterGateCard({ onCreateSemester }: SemesterGateCardProps) {
     if (!trimmed) return;
     setCreating(true);
     try {
-      await onCreateSemester(trimmed);
+      const today = toIsoDate(new Date());
+      await onCreateSemester(trimmed, {
+        startDate: today,
+        endDate: addMonthsSafe(today, 6),
+      });
       setName('');
     } finally {
       setCreating(false);

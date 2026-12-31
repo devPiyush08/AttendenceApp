@@ -10,6 +10,8 @@ import {
 import {
   addMinutesHHMM,
   DAYS,
+  findSlotOutOfRangeMarkedSessions,
+  formatShortDateRange,
   formatTime12h,
   generateCourseCode,
   getSubjectComponents,
@@ -17,10 +19,15 @@ import {
   MAX_SLOTS_PER_SUBJECT,
   MAX_SUBJECT_CODE_LEN,
   MAX_SUBJECT_NAME_LEN,
+  resolveEffectiveSlotWindow,
   ScheduleSlot,
+  Semester,
+  Session,
+  stopSlotFromDate,
   Subject,
   SubjectComponent,
   subjectHasBothComponents,
+  toIsoDate,
 } from '../lib/sketchbook';
 
 interface DraftSlot {
@@ -31,6 +38,9 @@ interface DraftSlot {
   endTime: string;
   room: string;
   type: SubjectComponent;
+  startDate: string;
+  endDate: string;
+  origStartTime?: string;
 }
 
 interface DayEditorSubjectDialogProps {
@@ -38,12 +48,15 @@ interface DayEditorSubjectDialogProps {
   onOpenChange: (open: boolean) => void;
   day: number;
   semesterName: string;
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null;
   defaultTarget: number;
   subjects: Subject[];
+  sessions?: Session[];
   focusSubjectId?: string | null;
   onSaveDaySchedule: (
     day: number,
-    slotsBySubjectId: Record<string, ScheduleSlot[]>
+    slotsBySubjectId: Record<string, ScheduleSlot[]>,
+    options?: { deleteSessionIds?: string[] }
   ) => Promise<void>;
   onCreateSubject: (input: {
     name: string;
@@ -64,8 +77,10 @@ export function DayEditorSubjectDialog({
   onOpenChange,
   day,
   semesterName,
+  semester,
   defaultTarget,
   subjects,
+  sessions = [],
   focusSubjectId,
   onSaveDaySchedule,
   onCreateSubject,
@@ -73,6 +88,17 @@ export function DayEditorSubjectDialog({
   const [tab, setTab] = useState<'existing' | 'new'>(subjects.length > 0 ? 'existing' : 'new');
   // Draft slots by subject for the selected day
   const [draftBySubj, setDraftBySubj] = useState<Record<string, DraftSlot[]>>({});
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [slotDeleteTarget, setSlotDeleteTarget] = useState<{
+    subjectId: string;
+    subjectName: string;
+    uid: string;
+    type: SubjectComponent;
+    startDate: string;
+    endDate: string;
+    origStartTime?: string;
+  } | null>(null);
+  const [stopFromDate, setStopFromDate] = useState<string>('');
 
   // New subject fields (full properties + independent per-day slots)
   const [name, setName] = useState('');
@@ -100,6 +126,7 @@ export function DayEditorSubjectDialog({
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       setError(null);
+      setPendingDeleteIds(null);
       setTab(subjects.length > 0 ? 'existing' : 'new');
       const initial: Record<string, DraftSlot[]> = {};
       for (const s of subjects) {
@@ -116,6 +143,9 @@ export function DayEditorSubjectDialog({
             endTime: sl.endTime,
             room: sl.room || '',
             type: (sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultType) as SubjectComponent,
+            startDate: sl.startDate || semester?.startDate || '',
+            endDate: sl.endDate || semester?.endDate || '',
+            origStartTime: sl.startTime,
           }));
         if (daySlots.length > 0) initial[s.id] = daySlots;
       }
@@ -126,10 +156,20 @@ export function DayEditorSubjectDialog({
       setBaseT(0);
       setTarget(defaultTarget);
       setNewComponents(['class']);
-      setNewSlots([{ day, startTime: '09:00', endTime: '10:00', room: '', type: 'class' }]);
+      setNewSlots([
+        {
+          day,
+          startTime: '09:00',
+          endTime: '10:00',
+          room: '',
+          type: 'class',
+          startDate: semester?.startDate || undefined,
+          endDate: semester?.endDate || undefined,
+        },
+      ]);
     }
     wasOpenRef.current = open;
-  }, [open, day, subjects, defaultTarget]);
+  }, [open, day, subjects, defaultTarget, semester?.startDate, semester?.endDate]);
 
   const subjectById = useMemo(() => {
     const m = new Map<string, Subject>();
@@ -167,6 +207,8 @@ export function DayEditorSubjectDialog({
             endTime: addMinutesHHMM(start, 60),
             room: '',
             type: defaultType,
+            startDate: semester?.startDate || '',
+            endDate: semester?.endDate || '',
           },
         ];
       }
@@ -199,6 +241,8 @@ export function DayEditorSubjectDialog({
             endTime: nextEnd,
             room: last?.room || '',
             type: last?.type || getSubjectComponents(subjectById.get(subjectId))[0] || 'class',
+            startDate: last?.startDate || semester?.startDate || '',
+            endDate: last?.endDate || semester?.endDate || '',
           },
         ],
       };
@@ -208,8 +252,9 @@ export function DayEditorSubjectDialog({
   const updateDraftSlot = (
     subjectId: string,
     uid: string,
-    patch: Partial<Pick<DraftSlot, 'startTime' | 'endTime' | 'room' | 'type'>>
+    patch: Partial<Pick<DraftSlot, 'startTime' | 'endTime' | 'room' | 'type' | 'startDate' | 'endDate'>>
   ) => {
+    setPendingDeleteIds(null);
     setDraftBySubj((prev) => ({
       ...prev,
       [subjectId]: (prev[subjectId] || []).map((sl) =>
@@ -219,6 +264,30 @@ export function DayEditorSubjectDialog({
   };
 
   const removeDraftSlot = (subjectId: string, uid: string) => {
+    const slot = (draftBySubj[subjectId] || []).find((sl) => sl.uid === uid);
+    if (slot && slot.origStartTime) {
+      const subj = subjectById.get(subjectId);
+      const eff = resolveEffectiveSlotWindow(
+        { type: slot.type, startDate: slot.startDate, endDate: slot.endDate },
+        subj,
+        semester
+      );
+      const todayIso = toIsoDate(new Date());
+      let defaultStop = todayIso;
+      if (eff.startDate && defaultStop < eff.startDate) defaultStop = eff.startDate;
+      if (eff.endDate && defaultStop > eff.endDate) defaultStop = eff.endDate;
+      setStopFromDate(defaultStop);
+      setSlotDeleteTarget({
+        subjectId,
+        subjectName: subj?.name || 'this slot',
+        uid,
+        type: slot.type,
+        startDate: slot.startDate,
+        endDate: slot.endDate,
+        origStartTime: slot.origStartTime,
+      });
+      return;
+    }
     setDraftBySubj((prev) => {
       const nextArr = (prev[subjectId] || []).filter((sl) => sl.uid !== uid);
       const next = { ...prev };
@@ -226,6 +295,44 @@ export function DayEditorSubjectDialog({
       else next[subjectId] = nextArr;
       return next;
     });
+  };
+
+  const confirmDeleteSlotPermanently = () => {
+    if (!slotDeleteTarget) return;
+    const { subjectId, uid } = slotDeleteTarget;
+    setSlotDeleteTarget(null);
+    setDraftBySubj((prev) => {
+      const nextArr = (prev[subjectId] || []).filter((sl) => sl.uid !== uid);
+      const next = { ...prev };
+      if (nextArr.length === 0) delete next[subjectId];
+      else next[subjectId] = nextArr;
+      return next;
+    });
+  };
+
+  const confirmStopSlotFromDate = () => {
+    if (!slotDeleteTarget) return;
+    const { subjectId, uid, type, startDate, endDate } = slotDeleteTarget;
+    const subj = subjectById.get(subjectId);
+    const chosenDate = stopFromDate || toIsoDate(new Date());
+    const result = stopSlotFromDate(
+      { type, startDate: startDate || undefined, endDate: endDate || undefined },
+      chosenDate,
+      semester,
+      subj
+    );
+    setSlotDeleteTarget(null);
+    if (result.action === 'remove') {
+      setDraftBySubj((prev) => {
+        const nextArr = (prev[subjectId] || []).filter((sl) => sl.uid !== uid);
+        const next = { ...prev };
+        if (nextArr.length === 0) delete next[subjectId];
+        else next[subjectId] = nextArr;
+        return next;
+      });
+      return;
+    }
+    updateDraftSlot(subjectId, uid, { endDate: result.endDate });
   };
 
   const addNewSubjectSlot = () => {
@@ -264,7 +371,38 @@ export function DayEditorSubjectDialog({
             );
             return;
           }
+          if (sl.startDate && sl.endDate && sl.endDate < sl.startDate) {
+            setError(
+              `End date must be on or after start date for ${subjectById.get(sid)?.name || 'subject'}.`
+            );
+            return;
+          }
         }
+      }
+
+      // Check for persisted marked records outside shortened slot date ranges
+      const outOfRangeIds = new Set<string>();
+      for (const [sid, list] of Object.entries(draftBySubj) as [string, DraftSlot[]][]) {
+        for (const sl of list) {
+          if (!sl.origStartTime) continue;
+          const marked = findSlotOutOfRangeMarkedSessions(
+            sid,
+            day,
+            sl.origStartTime,
+            sessions,
+            {
+              startDate: sl.startDate.trim() || undefined,
+              endDate: sl.endDate.trim() || undefined,
+            },
+            semester
+          );
+          for (const m of marked) outOfRangeIds.add(m.id);
+        }
+      }
+
+      if (outOfRangeIds.size > 0 && !pendingDeleteIds) {
+        setPendingDeleteIds(Array.from(outOfRangeIds));
+        return;
       }
 
       const payload: Record<string, ScheduleSlot[]> = {};
@@ -272,18 +410,26 @@ export function DayEditorSubjectDialog({
         const subj = subjectById.get(sid);
         const onlyType = getSubjectComponents(subj)[0] || 'class';
         const hasBoth = subjectHasBothComponents(subj);
-        payload[sid] = list.map((sl) => ({
-          day,
-          startTime: sl.startTime || '09:00',
-          endTime: sl.endTime || '10:00',
-          type: hasBoth ? sl.type : onlyType,
-          ...(sl.room.trim() ? { room: sl.room.trim().slice(0, MAX_ROOM_LEN) } : {}),
-        }));
+        payload[sid] = list.map((sl) => {
+          const cleanStart = sl.startDate.trim();
+          const cleanEnd = sl.endDate.trim();
+          return {
+            day,
+            startTime: sl.startTime || '09:00',
+            endTime: sl.endTime || '10:00',
+            type: hasBoth ? sl.type : onlyType,
+            ...(sl.room.trim() ? { room: sl.room.trim().slice(0, MAX_ROOM_LEN) } : {}),
+            ...(cleanStart ? { startDate: cleanStart } : {}),
+            ...(cleanEnd ? { endDate: cleanEnd } : {}),
+          };
+        });
       }
 
       setSaving(true);
       try {
-        await onSaveDaySchedule(day, payload);
+        await onSaveDaySchedule(day, payload, {
+          deleteSessionIds: pendingDeleteIds || undefined,
+        });
         onOpenChange(false);
       } finally {
         setSaving(false);
@@ -347,11 +493,11 @@ export function DayEditorSubjectDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[520px]">
+      <DialogContent className="sm:max-w-[540px]">
         <DialogHeader>
           <DialogTitle>Manage Subjects · Every {DAYS[day]}</DialogTitle>
           <DialogDescription>
-            Select multiple subjects, set independent times per slot, or create a new subject for {semesterName}.
+            Set weekly classes for every {DAYS[day]}.
           </DialogDescription>
         </DialogHeader>
 
@@ -470,7 +616,7 @@ export function DayEditorSubjectDialog({
                             {subjSlots.map((sl) => (
                               <div
                                 key={sl.uid}
-                                className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5 rounded-[10px] p-2"
+                                className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5 rounded-[10px] p-2"
                                 style={{
                                   background: 'var(--surface)',
                                   border: '1.2px solid var(--border-soft)',
@@ -482,7 +628,7 @@ export function DayEditorSubjectDialog({
                                   onChange={(e) =>
                                     updateDraftSlot(subj.id, sl.uid, { startTime: e.target.value })
                                   }
-                                  className="sk-input px-2 py-1 text-[12px]"
+                                  className="sk-input w-full min-w-0 max-w-full px-1.5 py-1 text-[12px] sm:px-2"
                                   aria-label={`${subj.name} start time`}
                                   required
                                 />
@@ -492,7 +638,7 @@ export function DayEditorSubjectDialog({
                                   onChange={(e) =>
                                     updateDraftSlot(subj.id, sl.uid, { endTime: e.target.value })
                                   }
-                                  className="sk-input px-2 py-1 text-[12px]"
+                                  className="sk-input w-full min-w-0 max-w-full px-1.5 py-1 text-[12px] sm:px-2"
                                   aria-label={`${subj.name} end time`}
                                   required
                                 />
@@ -500,38 +646,85 @@ export function DayEditorSubjectDialog({
                                   type="button"
                                   onClick={() => removeDraftSlot(subj.id, sl.uid)}
                                   aria-label={`Remove ${subj.name} slot`}
-                                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg"
+                                  className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg"
                                   style={{ color: 'var(--terra)' }}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
-                                <input
-                                  type="text"
-                                  value={sl.room}
-                                  onChange={(e) =>
-                                    updateDraftSlot(subj.id, sl.uid, { room: e.target.value })
-                                  }
-                                  maxLength={MAX_ROOM_LEN}
-                                  placeholder="Room (optional)"
-                                  className={`sk-input px-2.5 py-1 text-[11.5px] ${
-                                    subjectHasBothComponents(subj) ? 'col-span-2' : 'col-span-3'
+                                <div
+                                  className={`col-span-3 grid min-w-0 gap-1.5 ${
+                                    subjectHasBothComponents(subj)
+                                      ? 'grid-cols-[minmax(0,1fr)_92px]'
+                                      : 'grid-cols-1'
                                   }`}
-                                />
-                                {subjectHasBothComponents(subj) && (
-                                  <select
-                                    value={sl.type}
+                                >
+                                  <input
+                                    type="text"
+                                    value={sl.room}
                                     onChange={(e) =>
-                                      updateDraftSlot(subj.id, sl.uid, {
-                                        type: e.target.value as SubjectComponent,
-                                      })
+                                      updateDraftSlot(subj.id, sl.uid, { room: e.target.value })
                                     }
-                                    aria-label={`${subj.name} session type`}
-                                    className="sk-input px-2 py-1 text-[11.5px] font-bold"
+                                    maxLength={MAX_ROOM_LEN}
+                                    placeholder="Room (optional)"
+                                    className="sk-input w-full min-w-0 max-w-full px-2.5 py-1 text-[11.5px]"
+                                  />
+                                  {subjectHasBothComponents(subj) && (
+                                    <select
+                                      value={sl.type}
+                                      onChange={(e) =>
+                                        updateDraftSlot(subj.id, sl.uid, {
+                                          type: e.target.value as SubjectComponent,
+                                        })
+                                      }
+                                      aria-label={`${subj.name} session type`}
+                                      className="sk-input w-full min-w-0 max-w-full px-2 py-1 text-[11.5px] font-bold"
+                                    >
+                                      <option value="class">Class</option>
+                                      <option value="lab">Lab</option>
+                                    </select>
+                                  )}
+                                </div>
+                                <label className="col-span-3 grid min-w-0 grid-cols-2 gap-1.5 pt-0.5 sm:col-span-3">
+                                  <input
+                                    type="date"
+                                    value={sl.startDate}
+                                    min={semester?.startDate || undefined}
+                                    max={sl.endDate || semester?.endDate || undefined}
+                                    onChange={(e) =>
+                                      updateDraftSlot(subj.id, sl.uid, { startDate: e.target.value })
+                                    }
+                                    aria-label={`${subj.name} slot start date`}
+                                    className="sk-input w-full min-w-0 max-w-full px-1.5 py-1 text-[11px] sm:px-2"
+                                  />
+                                  <input
+                                    type="date"
+                                    value={sl.endDate}
+                                    min={sl.startDate || semester?.startDate || undefined}
+                                    max={semester?.endDate || undefined}
+                                    onChange={(e) =>
+                                      updateDraftSlot(subj.id, sl.uid, { endDate: e.target.value })
+                                    }
+                                    aria-label={`${subj.name} slot end date`}
+                                    className="sk-input w-full min-w-0 max-w-full px-1.5 py-1 text-[11px] sm:px-2"
+                                  />
+                                  <span
+                                    className="col-span-2 text-[10px] font-semibold"
+                                    style={{ color: 'var(--muted)' }}
                                   >
-                                    <option value="class">Class</option>
-                                    <option value="lab">Lab</option>
-                                  </select>
-                                )}
+                                    Active:{' '}
+                                    {formatShortDateRange(
+                                      resolveEffectiveSlotWindow(
+                                        {
+                                          type: sl.type,
+                                          startDate: sl.startDate || undefined,
+                                          endDate: sl.endDate || undefined,
+                                        },
+                                        subj,
+                                        semester
+                                      )
+                                    ) || 'Full semester'}
+                                  </span>
+                                </label>
                               </div>
                             ))}
                           </div>
@@ -617,34 +810,34 @@ export function DayEditorSubjectDialog({
                 })}
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <label className="flex flex-col gap-1">
+              <div className="grid min-w-0 grid-cols-3 gap-2">
+                <label className="flex min-w-0 flex-col gap-1">
                   <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Prior Attended
+                    Attended
                   </span>
                   <input
                     type="number"
                     min={0}
                     value={baseA}
                     onChange={(e) => setBaseA(Number(e.target.value))}
-                    className="sk-input tabular px-2.5 py-2 text-[13px] font-semibold"
+                    className="sk-input tabular w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] font-semibold"
                   />
                 </label>
-                <label className="flex flex-col gap-1">
+                <label className="flex min-w-0 flex-col gap-1">
                   <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Prior Total
+                    Total
                   </span>
                   <input
                     type="number"
                     min={0}
                     value={baseT}
                     onChange={(e) => setBaseT(Number(e.target.value))}
-                    className="sk-input tabular px-2.5 py-2 text-[13px] font-semibold"
+                    className="sk-input tabular w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] font-semibold"
                   />
                 </label>
-                <label className="flex flex-col gap-1">
+                <label className="flex min-w-0 flex-col gap-1">
                   <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Goal (%)
+                    Goal %
                   </span>
                   <input
                     type="number"
@@ -652,10 +845,13 @@ export function DayEditorSubjectDialog({
                     max={100}
                     value={target}
                     onChange={(e) => setTarget(Number(e.target.value))}
-                    className="sk-input tabular px-2.5 py-2 text-[13px] font-semibold"
+                    className="sk-input tabular w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] font-semibold"
                   />
                 </label>
               </div>
+              <p className="-mt-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+                Only classes not logged here.
+              </p>
 
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
@@ -672,81 +868,113 @@ export function DayEditorSubjectDialog({
                   </button>
                 </div>
 
-                {newSlots.map((slot, idx) => (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-[74px_1fr_1fr_32px] items-center gap-1.5 rounded-[11px] p-2"
-                    style={{
-                      background: 'var(--surface-2)',
-                      border: '1.5px solid var(--border-soft)',
-                    }}
-                  >
-                    <select
-                      value={slot.day}
-                      onChange={(e) => updateNewSubjectSlot(idx, { day: Number(e.target.value) })}
-                      className="sk-input px-1.5 py-1 text-[12px] font-bold"
+                {newSlots.map((slot, idx) => {
+                  const hasBoth =
+                    newComponents.includes('class') && newComponents.includes('lab');
+                  return (
+                    <div
+                      key={idx}
+                      className="flex min-w-0 flex-col gap-1.5 rounded-[11px] p-2"
+                      style={{
+                        background: 'var(--surface-2)',
+                        border: '1.5px solid var(--border-soft)',
+                      }}
                     >
-                      {DAYS.map((d, di) => (
-                        <option key={d} value={di}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="time"
-                      value={slot.startTime}
-                      onChange={(e) => updateNewSubjectSlot(idx, { startTime: e.target.value })}
-                      className="sk-input px-2 py-1 text-[12px]"
-                      aria-label="Start time"
-                      required
-                    />
-                    <input
-                      type="time"
-                      value={slot.endTime}
-                      onChange={(e) => updateNewSubjectSlot(idx, { endTime: e.target.value })}
-                      className="sk-input px-2 py-1 text-[12px]"
-                      aria-label="End time"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeNewSubjectSlot(idx)}
-                      aria-label="Remove slot"
-                      className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg"
-                      style={{ color: 'var(--terra)' }}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                    <input
-                      type="text"
-                      value={slot.room || ''}
-                      onChange={(e) => updateNewSubjectSlot(idx, { room: e.target.value })}
-                      maxLength={MAX_ROOM_LEN}
-                      placeholder="Room (optional)"
-                      className={`sk-input px-2.5 py-1 text-[11.5px] ${
-                        newComponents.includes('class') && newComponents.includes('lab')
-                          ? 'col-span-3'
-                          : 'col-span-4'
-                      }`}
-                    />
-                    {newComponents.includes('class') && newComponents.includes('lab') && (
-                      <select
-                        value={slot.type || 'class'}
-                        onChange={(e) =>
-                          updateNewSubjectSlot(idx, {
-                            type: e.target.value as SubjectComponent,
-                          })
-                        }
-                        aria-label="Slot type"
-                        className="sk-input px-1.5 py-1 text-[11.5px] font-bold"
+                      <div
+                        className={`grid min-w-0 items-center gap-1.5 ${
+                          hasBoth
+                            ? 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'
+                            : 'grid-cols-[minmax(0,1fr)_auto]'
+                        }`}
                       >
-                        <option value="class">Class</option>
-                        <option value="lab">Lab</option>
-                      </select>
-                    )}
-                  </div>
-                ))}
+                        <select
+                          value={slot.day}
+                          onChange={(e) =>
+                            updateNewSubjectSlot(idx, { day: Number(e.target.value) })
+                          }
+                          className="sk-input w-full min-w-0 max-w-full px-2 py-1 text-[12px] font-bold"
+                        >
+                          {DAYS.map((d, di) => (
+                            <option key={d} value={di}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                        {hasBoth && (
+                          <select
+                            value={slot.type || 'class'}
+                            onChange={(e) =>
+                              updateNewSubjectSlot(idx, {
+                                type: e.target.value as SubjectComponent,
+                              })
+                            }
+                            aria-label="Slot type"
+                            className="sk-input w-full min-w-0 max-w-full px-2 py-1 text-[12px] font-bold"
+                          >
+                            <option value="class">Class</option>
+                            <option value="lab">Lab</option>
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeNewSubjectSlot(idx)}
+                          aria-label="Remove slot"
+                          className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg"
+                          style={{ color: 'var(--terra)' }}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="grid min-w-0 grid-cols-2 gap-1.5">
+                        <input
+                          type="time"
+                          value={slot.startTime}
+                          onChange={(e) =>
+                            updateNewSubjectSlot(idx, { startTime: e.target.value })
+                          }
+                          className="sk-input w-full min-w-0 max-w-full px-2 py-1 text-[12px]"
+                          aria-label="Start time"
+                          required
+                        />
+                        <input
+                          type="time"
+                          value={slot.endTime}
+                          onChange={(e) =>
+                            updateNewSubjectSlot(idx, { endTime: e.target.value })
+                          }
+                          className="sk-input w-full min-w-0 max-w-full px-2 py-1 text-[12px]"
+                          aria-label="End time"
+                          required
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={slot.room || ''}
+                        onChange={(e) => updateNewSubjectSlot(idx, { room: e.target.value })}
+                        maxLength={MAX_ROOM_LEN}
+                        placeholder="Room (optional)"
+                        className="sk-input w-full min-w-0 max-w-full px-2.5 py-1 text-[11.5px]"
+                      />
+                    </div>
+                  );
+                })}
               </div>
+            </div>
+          )}
+
+          {pendingDeleteIds && pendingDeleteIds.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-[10px] px-3 py-2.5 text-[12px] font-medium"
+              style={{
+                background: 'var(--terra-bg)',
+                color: 'var(--ink)',
+                border: '1.5px solid var(--terra)',
+              }}
+            >
+              This removes <b>{pendingDeleteIds.length}</b> marked{' '}
+              {pendingDeleteIds.length === 1 ? 'record' : 'records'} outside the new range.
+              Unlogged classes will simply stop appearing. <b>Tasks stay safe.</b>
             </div>
           )}
 
@@ -770,10 +998,17 @@ export function DayEditorSubjectDialog({
             <button
               type="submit"
               disabled={saving || (tab === 'existing' && subjects.length === 0)}
-              className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px] disabled:opacity-50"
+              className="sk-btn px-4 py-2 text-[12.5px] disabled:opacity-50"
+              style={
+                pendingDeleteIds && pendingDeleteIds.length > 0
+                  ? { background: 'var(--terra)', color: '#fff' }
+                  : { background: 'var(--sage-bg)', color: 'var(--sage-d)' }
+              }
             >
               {saving
                 ? 'Saving…'
+                : pendingDeleteIds && pendingDeleteIds.length > 0
+                ? 'Confirm & Save'
                 : tab === 'existing'
                 ? `Save ${DAYS[day]} Schedule`
                 : 'Create Subject'}
@@ -781,6 +1016,85 @@ export function DayEditorSubjectDialog({
           </div>
         </form>
       </DialogContent>
+
+      <Dialog
+        open={Boolean(slotDeleteTarget)}
+        onOpenChange={(o) => !o && setSlotDeleteTarget(null)}
+      >
+        <DialogContent centeredOnMobile className="sm:max-w-[360px]">
+          <DialogHeader>
+            <DialogTitle>Remove {slotDeleteTarget?.subjectName}?</DialogTitle>
+            <DialogDescription>
+              Pick a stop date to keep earlier history &amp; heatmap intact.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-2 flex flex-col gap-2.5">
+            <label className="flex flex-col gap-1">
+              <span
+                className="text-[11px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--muted)' }}
+              >
+                Stop from date
+              </span>
+              <input
+                type="date"
+                value={stopFromDate}
+                min={
+                  slotDeleteTarget
+                    ? resolveEffectiveSlotWindow(
+                        {
+                          type: slotDeleteTarget.type,
+                          startDate: slotDeleteTarget.startDate || undefined,
+                          endDate: slotDeleteTarget.endDate || undefined,
+                        },
+                        subjectById.get(slotDeleteTarget.subjectId),
+                        semester
+                      ).startDate
+                    : undefined
+                }
+                max={
+                  slotDeleteTarget
+                    ? resolveEffectiveSlotWindow(
+                        {
+                          type: slotDeleteTarget.type,
+                          startDate: slotDeleteTarget.startDate || undefined,
+                          endDate: slotDeleteTarget.endDate || undefined,
+                        },
+                        subjectById.get(slotDeleteTarget.subjectId),
+                        semester
+                      ).endDate
+                    : undefined
+                }
+                onChange={(e) => setStopFromDate(e.target.value)}
+                className="sk-input px-3 py-2 text-[13px]"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={confirmStopSlotFromDate}
+              className="sk-btn w-full py-2.5 text-[12.5px]"
+              style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
+            >
+              Stop from date
+            </button>
+            <button
+              type="button"
+              onClick={confirmDeleteSlotPermanently}
+              className="sk-btn w-full py-2.5 text-[12.5px] text-white"
+              style={{ background: 'var(--terra)' }}
+            >
+              Delete permanently
+            </button>
+            <button
+              type="button"
+              onClick={() => setSlotDeleteTarget(null)}
+              className="sk-btn w-full py-2 text-[12.5px]"
+            >
+              Close
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

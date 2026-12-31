@@ -31,8 +31,13 @@ import {
   buildRegularSessionKey,
   CalItem,
   CalItemKind,
+  computeHolidayCancelPlan,
   DAYS,
+  findOutOfRangeRecords,
+  getSubjectComponents,
+  HolidayCancelScope,
   isValidFirestoreId,
+  SKIPPED_REGULAR_SESSION_NOTE,
   MAX_CAL_SUBTITLE_LEN,
   MAX_CAL_TITLE_LEN,
   MAX_IMPORT_ITEMS,
@@ -54,6 +59,7 @@ import {
   toIsoDate,
   toMonDayIndex,
   parseIsoDate,
+  validateSessionDateInWindow,
   WORKING_DAY_OVERRIDE_SUBTITLE,
 } from '../lib/sketchbook';
 
@@ -84,7 +90,8 @@ interface SketchbookDataContextType {
   ) => Promise<string | null>;
   updateSemester: (
     semId: string,
-    patch: { name?: string; startDate?: string; endDate?: string }
+    patch: { name?: string; startDate?: string; endDate?: string },
+    options?: { cleanupOutOfRange?: boolean }
   ) => Promise<void>;
   selectSemester: (semId: string) => Promise<void>;
   renameSemester: (semId: string, name: string) => Promise<void>;
@@ -102,6 +109,12 @@ interface SketchbookDataContextType {
     schedule: ScheduleSlot[];
     components?: SubjectComponent[];
     separateOnDashboard?: boolean;
+    startDate?: string;
+    endDate?: string;
+    classStartDate?: string;
+    classEndDate?: string;
+    labStartDate?: string;
+    labEndDate?: string;
   }) => Promise<string | null>;
   updateSubject: (
     subjectId: string,
@@ -115,7 +128,14 @@ interface SketchbookDataContextType {
       schedule: ScheduleSlot[];
       components?: SubjectComponent[];
       separateOnDashboard?: boolean;
-    }
+      startDate?: string;
+      endDate?: string;
+      classStartDate?: string;
+      classEndDate?: string;
+      labStartDate?: string;
+      labEndDate?: string;
+    },
+    options?: { deleteSessionIds?: string[] }
   ) => Promise<void>;
   deleteSubject: (subjectId: string) => Promise<void>;
   // Session actions
@@ -155,9 +175,20 @@ interface SketchbookDataContextType {
     }
   ) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
+  skipRegularSessionOnDate: (input: {
+    subjectId: string;
+    date: string;
+    timeSlot: string;
+    component?: SubjectComponent;
+    existingSessionId?: string;
+  }) => Promise<void>;
   addSlotToSubject: (subjectId: string, slot: ScheduleSlot) => Promise<void>;
   removeSlotFromSubject: (subjectId: string, day: number, startTime: string) => Promise<void>;
-  saveDaySchedule: (day: number, slotsBySubjectId: Record<string, ScheduleSlot[]>) => Promise<void>;
+  saveDaySchedule: (
+    day: number,
+    slotsBySubjectId: Record<string, ScheduleSlot[]>,
+    options?: { deleteSessionIds?: string[] }
+  ) => Promise<void>;
   // Calendar Lab/Task/Holiday actions
   addCalItem: (input: {
     kind: CalItemKind;
@@ -185,10 +216,19 @@ interface SketchbookDataContextType {
   toggleCalItemDone: (itemId: string, dateIso?: string) => Promise<void>;
   skipCalItemDate: (itemId: string, dateIso: string) => Promise<void>;
   deleteCalItem: (itemId: string) => Promise<void>;
-  toggleHolidayDate: (dateIso: string) => Promise<void>;
+  toggleHolidayDate: (
+    dateIso: string,
+    options?: {
+      cancelScope?: HolidayCancelScope;
+      target?: 'regular' | 'all';
+      keepMarked?: boolean;
+      markTasksCompleted?: boolean;
+    }
+  ) => Promise<void>;
   toggleHolidayDay: (dayIdx: number) => Promise<void>;
   // Sync & Backup
   syncNow: () => Promise<void>;
+  fetchSessionsForSemester: (semId: string) => Promise<Session[]>;
   fetchFullExportData: () => Promise<{
     semesters: Semester[];
     subjects: Subject[];
@@ -227,6 +267,12 @@ function cleanSchedule(slots: ScheduleSlot[]): ScheduleSlot[] {
       const room = (s.room || '').trim().slice(0, MAX_ROOM_LEN);
       if (room) cleaned.room = room;
       if (s.type === 'lab' || s.type === 'class') cleaned.type = s.type;
+      if (s.startDate && /^\d{4}-\d{2}-\d{2}$/.test(s.startDate.trim())) {
+        cleaned.startDate = s.startDate.trim();
+      }
+      if (s.endDate && /^\d{4}-\d{2}-\d{2}$/.test(s.endDate.trim())) {
+        cleaned.endDate = s.endDate.trim();
+      }
       return cleaned;
     });
 }
@@ -397,7 +443,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     const calQ = query(
       collection(db, 'users', uid, 'calItems'),
       where('ownerId', '==', uid),
-      limit(500)
+      limit(1000)
     );
 
     const unsubSem = onSnapshot(
@@ -442,6 +488,9 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       calQ,
       { includeMetadataChanges: true },
       (snap) => {
+        if (snap.size >= 1000) {
+          console.warn('calItems listener hit limit(1000); some items may be truncated.');
+        }
         const list: CalItem[] = snap.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<CalItem, 'id'>),
@@ -499,13 +548,16 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       collection(db, 'users', uid, 'sessions'),
       where('ownerId', '==', uid),
       where('semId', '==', activeSemId),
-      limit(1000)
+      limit(2500)
     );
 
     const unsubSess = onSnapshot(
       sessQ,
       { includeMetadataChanges: true },
       (snap) => {
+        if (snap.size >= 2500) {
+          console.warn('sessions listener hit limit(2500); some sessions may be truncated.');
+        }
         const list: Session[] = snap.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<Session, 'id'>),
@@ -639,24 +691,55 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (startDate) payload.startDate = startDate;
       if (endDate) payload.endDate = endDate;
 
-      setDoc(doc(db, 'users', user.uid, 'semesters', id), payload).catch((err) => {
-        console.error('Background createSemester failed:', err);
-        showToast({ message: `Could not sync semester "${name}" yet` });
-      });
+      const prevActiveSemId = cachedActiveSemId;
+      try {
+        await setDoc(doc(db, 'users', user.uid, 'semesters', id), payload);
+      } catch (err) {
+        console.error('createSemester failed:', err);
+        setSemesters((prev) => prev.filter((s) => s.id !== id));
+        setCachedActiveSemId(prevActiveSemId);
+        if (prevActiveSemId) {
+          writeStoredString(activeSemStorageKey(user.uid), prevActiveSemId);
+        }
+        showToast({ message: `Could not create semester "${name}". Please try again.` });
+        return null;
+      }
       savePreferences({ activeSemId: id }).catch((err) => {
         console.error('Background activeSemId preference failed:', err);
       });
       return id;
     },
-    [user, bumpPending, savePreferences, showToast]
+    [user, cachedActiveSemId, bumpPending, savePreferences, showToast]
+  );
+
+  const fetchSessionsForSemester = useCallback(
+    async (semId: string): Promise<Session[]> => {
+      if (!user || !semId) return [];
+      if (semId === activeSemId) return allSessions;
+      const uid = user.uid;
+      const snap = await getDocs(
+        query(
+          collection(db, 'users', uid, 'sessions'),
+          where('ownerId', '==', uid),
+          where('semId', '==', semId)
+        )
+      );
+      return snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Session, 'id'>),
+      }));
+    },
+    [user, activeSemId, allSessions]
   );
 
   const updateSemester = useCallback(
     async (
       semId: string,
-      patch: { name?: string; startDate?: string; endDate?: string }
+      patch: { name?: string; startDate?: string; endDate?: string },
+      options?: { cleanupOutOfRange?: boolean }
     ) => {
       if (!user) return;
+      const uid = user.uid;
       const prevSem = semesters.find((s) => s.id === semId);
       if (!prevSem) return;
 
@@ -695,9 +778,58 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       }
 
       try {
-        await updateDoc(doc(db, 'users', user.uid, 'semesters', semId), payload);
+        await updateDoc(doc(db, 'users', uid, 'semesters', semId), payload);
+
+        let removedSessions = 0;
+        let removedHolidays = 0;
+        if (options?.cleanupOutOfRange && (nextStart || nextEnd)) {
+          const targetSessions =
+            semId === activeSemId ? allSessions : await fetchSessionsForSemester(semId);
+          const { outOfRangeSessions, outOfRangeHolidays } = findOutOfRangeRecords(
+            targetSessions,
+            allCalItems,
+            semId,
+            { startDate: nextStart, endDate: nextEnd }
+          );
+          removedSessions = outOfRangeSessions.length;
+          removedHolidays = outOfRangeHolidays.length;
+
+          const toDelete = [
+            ...outOfRangeSessions.map((s) => doc(db, 'users', uid, 'sessions', s.id)),
+            ...outOfRangeHolidays.map((h) => doc(db, 'users', uid, 'calItems', h.id)),
+          ];
+
+          if (toDelete.length > 0) {
+            const removedSessIds = new Set(outOfRangeSessions.map((s) => s.id));
+            const removedHolIds = new Set(outOfRangeHolidays.map((h) => h.id));
+            setAllSessions((prev) => prev.filter((s) => !removedSessIds.has(s.id)));
+            setAllCalItems((prev) => prev.filter((c) => !removedHolIds.has(c.id)));
+
+            for (let i = 0; i < toDelete.length; i += 400) {
+              const batch = writeBatch(db);
+              for (const ref of toDelete.slice(i, i + 400)) {
+                batch.delete(ref);
+              }
+              await batch.commit();
+            }
+          }
+        }
+
         bumpPending();
-        showToast({ message: `Saved "${nextName}"` });
+        if (removedSessions > 0 || removedHolidays > 0) {
+          const parts: string[] = [];
+          if (removedSessions > 0) {
+            parts.push(`${removedSessions} ${removedSessions === 1 ? 'session' : 'sessions'}`);
+          }
+          if (removedHolidays > 0) {
+            parts.push(`${removedHolidays} ${removedHolidays === 1 ? 'holiday' : 'holidays'}`);
+          }
+          showToast({
+            message: `Saved "${nextName}" · removed ${parts.join(' & ')} outside range (tasks kept)`,
+          });
+        } else {
+          showToast({ message: `Saved "${nextName}"` });
+        }
       } catch (err) {
         setSemesters((prev) =>
           prev
@@ -705,10 +837,10 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
             .sort((a, b) => a.name.localeCompare(b.name))
         );
         showToast({ message: `Could not update "${nextName}". Please try again.` });
-        handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/semesters/${semId}`);
+        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/semesters/${semId}`);
       }
     },
-    [user, semesters, bumpPending, showToast]
+    [user, semesters, activeSemId, allSessions, allCalItems, fetchSessionsForSemester, bumpPending, showToast]
   );
 
   const selectSemester = useCallback(
@@ -875,6 +1007,12 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       schedule: ScheduleSlot[];
       components?: SubjectComponent[];
       separateOnDashboard?: boolean;
+      startDate?: string;
+      endDate?: string;
+      classStartDate?: string;
+      classEndDate?: string;
+      labStartDate?: string;
+      labEndDate?: string;
     }): Promise<string | null> => {
       if (!user) return null;
       const name = input.name.trim().slice(0, MAX_SUBJECT_NAME_LEN);
@@ -913,6 +1051,19 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (code) docData.code = code;
       if (components && components.length > 0) docData.components = components;
       if (separateOnDashboard) docData.separateOnDashboard = true;
+      const optDate = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : undefined);
+      const sd = optDate(input.startDate);
+      const ed = optDate(input.endDate);
+      const csd = optDate(input.classStartDate);
+      const ced = optDate(input.classEndDate);
+      const lsd = optDate(input.labStartDate);
+      const led = optDate(input.labEndDate);
+      if (sd) docData.startDate = sd;
+      if (ed) docData.endDate = ed;
+      if (csd) docData.classStartDate = csd;
+      if (ced) docData.classEndDate = ced;
+      if (lsd) docData.labStartDate = lsd;
+      if (led) docData.labEndDate = led;
 
       const optimisticSubj: Subject = {
         id,
@@ -929,6 +1080,12 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         schedule,
         ...(components && components.length > 0 ? { components } : {}),
         ...(separateOnDashboard ? { separateOnDashboard: true } : {}),
+        ...(sd ? { startDate: sd } : {}),
+        ...(ed ? { endDate: ed } : {}),
+        ...(csd ? { classStartDate: csd } : {}),
+        ...(ced ? { classEndDate: ced } : {}),
+        ...(lsd ? { labStartDate: lsd } : {}),
+        ...(led ? { labEndDate: led } : {}),
       };
       setAllSubjects((prev) =>
         [...prev.filter((s) => s.id !== id), optimisticSubj].sort((a, b) =>
@@ -936,16 +1093,19 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         )
       );
       bumpPending();
-      const semName = semesters.find((s) => s.id === chosenSemId)?.name;
-      showToast({
-        message: semName ? `Added "${name}" to ${semName}` : `Added "${name}"`,
-      });
-
-      setDoc(doc(db, 'users', user.uid, 'subjects', id), docData).catch((err) => {
-        console.error('Background addSubject failed:', err);
-        showToast({ message: `Could not sync "${name}" yet · will retry` });
-      });
-      return id;
+      try {
+        await setDoc(doc(db, 'users', user.uid, 'subjects', id), docData);
+        const semName = semesters.find((s) => s.id === chosenSemId)?.name;
+        showToast({
+          message: semName ? `Added "${name}" to ${semName}` : `Added "${name}"`,
+        });
+        return id;
+      } catch (err) {
+        console.error('addSubject failed:', err);
+        setAllSubjects((prev) => prev.filter((s) => s.id !== id));
+        showToast({ message: `Could not add "${name}". Please try again.` });
+        throw err;
+      }
     },
     [user, activeSemId, semesters, bumpPending, showToast]
   );
@@ -963,7 +1123,14 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         schedule: ScheduleSlot[];
         components?: SubjectComponent[];
         separateOnDashboard?: boolean;
-      }
+        startDate?: string;
+        endDate?: string;
+        classStartDate?: string;
+        classEndDate?: string;
+        labStartDate?: string;
+        labEndDate?: string;
+      },
+      options?: { deleteSessionIds?: string[] }
     ) => {
       if (!user) return;
       const name = input.name.trim().slice(0, MAX_SUBJECT_NAME_LEN);
@@ -996,6 +1163,13 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         updates.semId =
           input.semId && isValidFirestoreId(input.semId) ? input.semId : deleteField();
       }
+      const optDate = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : undefined);
+      if (input.startDate !== undefined) updates.startDate = optDate(input.startDate) || deleteField();
+      if (input.endDate !== undefined) updates.endDate = optDate(input.endDate) || deleteField();
+      if (input.classStartDate !== undefined) updates.classStartDate = optDate(input.classStartDate) || deleteField();
+      if (input.classEndDate !== undefined) updates.classEndDate = optDate(input.classEndDate) || deleteField();
+      if (input.labStartDate !== undefined) updates.labStartDate = optDate(input.labStartDate) || deleteField();
+      if (input.labEndDate !== undefined) updates.labEndDate = optDate(input.labEndDate) || deleteField();
 
       const prevSubject = allSubjects.find((s) => s.id === subjectId);
       const cleanedComps =
@@ -1031,6 +1205,12 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
           ...(input.semId !== undefined
             ? { semId: input.semId && isValidFirestoreId(input.semId) ? input.semId : undefined }
             : {}),
+          ...(input.startDate !== undefined ? { startDate: optDate(input.startDate) } : {}),
+          ...(input.endDate !== undefined ? { endDate: optDate(input.endDate) } : {}),
+          ...(input.classStartDate !== undefined ? { classStartDate: optDate(input.classStartDate) } : {}),
+          ...(input.classEndDate !== undefined ? { classEndDate: optDate(input.classEndDate) } : {}),
+          ...(input.labStartDate !== undefined ? { labStartDate: optDate(input.labStartDate) } : {}),
+          ...(input.labEndDate !== undefined ? { labEndDate: optDate(input.labEndDate) } : {}),
         };
         setAllSubjects((prev) =>
           prev
@@ -1039,10 +1219,33 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         );
       }
 
+      const deleteIds = options?.deleteSessionIds?.filter((id) => isValidFirestoreId(id)) || [];
+      if (deleteIds.length > 0) {
+        const delSet = new Set(deleteIds);
+        setAllSessions((prev) => prev.filter((s) => !delSet.has(s.id)));
+      }
+
       try {
-        await updateDoc(doc(db, 'users', user.uid, 'subjects', subjectId), updates);
+        if (deleteIds.length > 0) {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'users', user.uid, 'subjects', subjectId), updates);
+          for (const sid of deleteIds) {
+            batch.delete(doc(db, 'users', user.uid, 'sessions', sid));
+          }
+          await batch.commit();
+        } else {
+          await updateDoc(doc(db, 'users', user.uid, 'subjects', subjectId), updates);
+        }
         bumpPending();
-        showToast({ message: `Saved "${name}"` });
+        if (deleteIds.length > 0) {
+          showToast({
+            message: `Saved "${name}" · removed ${deleteIds.length} marked ${
+              deleteIds.length === 1 ? 'record' : 'records'
+            }`,
+          });
+        } else {
+          showToast({ message: `Saved "${name}"` });
+        }
       } catch (err) {
         if (prevSubject) {
           setAllSubjects((prev) =>
@@ -1240,6 +1443,20 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
     }) => {
       if (!user) return;
       const uid = user.uid;
+      const targetSubject = allSubjects.find((s) => s.id === input.subjectId) || null;
+      const activeSem = semesters.find((s) => s.id === activeSemId) || null;
+      const resolvedComp: SubjectComponent =
+        input.component || getSubjectComponents(targetSubject)[0] || 'class';
+      const rangeErr = validateSessionDateInWindow(
+        input.date,
+        resolvedComp,
+        targetSubject,
+        activeSem
+      );
+      if (rangeErr) {
+        showToast({ message: rangeErr });
+        throw new Error(rangeErr);
+      }
       const cleanTimeSlot = input.timeSlot.trim().slice(0, 10) || '10:00';
       const detKey =
         input.type === 'regular'
@@ -1293,10 +1510,10 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       const prevSession = allSessions.find((s) => s.id === id);
       setAllSessions((prev) => [...prev.filter((s) => s.id !== id), optimisticSess]);
       bumpPending();
-      showToast({ message: input.type === 'regular' ? 'Session logged' : 'Extra class added' });
 
       try {
         await setDoc(doc(db, 'users', uid, 'sessions', id), data);
+        showToast({ message: input.type === 'regular' ? 'Session logged' : 'Extra class added' });
       } catch (err) {
         console.error('addExtraSession failed:', err);
         setAllSessions((prev) =>
@@ -1313,7 +1530,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         });
       }
     },
-    [user, allSessions, activeSemId, bumpPending, showToast]
+    [user, allSessions, allSubjects, semesters, activeSemId, bumpPending, showToast]
   );
 
   const updateSession = useCallback(
@@ -1457,6 +1674,10 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
       if (!user) return;
       const uid = user.uid;
       const existing = allSessions.find((s) => s.id === sessionId);
+      // Optimistically remove immediately so UI reflects deletion without waiting for snapshot ack
+      if (existing) {
+        setAllSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      }
       try {
         await deleteDoc(doc(db, 'users', uid, 'sessions', sessionId));
         bumpPending();
@@ -1464,14 +1685,16 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
           const restorePayload: Record<string, unknown> = {
             ownerId: uid,
             subjectId: existing.subjectId,
-            semId: existing.semId,
             date: existing.date,
+            day: existing.day,
             timeSlot: existing.timeSlot,
             type: existing.type,
             status: existing.status,
             createdAt: parseRestoredCreatedAt(existing.createdAt),
             updatedAt: serverTimestamp(),
           };
+          if (existing.semId) restorePayload.semId = existing.semId;
+          if (existing.component) restorePayload.component = existing.component;
           if (existing.endTime) restorePayload.endTime = existing.endTime;
           if (existing.room) restorePayload.room = existing.room;
           if (existing.note) restorePayload.note = existing.note;
@@ -1482,10 +1705,12 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
             actionLabel: 'Undo',
             onAction: async () => {
               try {
+                setAllSessions((prev) => [...prev.filter((s) => s.id !== sessionId), existing]);
                 await setDoc(doc(db, 'users', uid, 'sessions', sessionId), restorePayload);
                 bumpPending();
               } catch (undoErr) {
                 console.error('Undo session delete failed:', undoErr);
+                setAllSessions((prev) => prev.filter((s) => s.id !== sessionId));
                 showToast({ message: 'Could not restore session. Please try again.' });
               }
             },
@@ -1494,10 +1719,116 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
           showToast({ message: 'Session removed' });
         }
       } catch (err) {
+        // Restore optimistic deletion on error so UI stays truthful
+        if (existing) {
+          setAllSessions((prev) => [...prev.filter((s) => s.id !== sessionId), existing]);
+        }
+        showToast({ message: 'Could not delete session. Please try again.' });
         reportWriteError(err, OperationType.DELETE, `users/${uid}/sessions/${sessionId}`);
       }
     },
     [user, allSessions, bumpPending, showToast, reportWriteError]
+  );
+
+  const skipRegularSessionOnDate = useCallback(
+    async (input: {
+      subjectId: string;
+      date: string;
+      timeSlot: string;
+      component?: SubjectComponent;
+      existingSessionId?: string;
+    }) => {
+      if (!user) return;
+      const uid = user.uid;
+      const sessionId =
+        input.existingSessionId && isValidFirestoreId(input.existingSessionId)
+          ? input.existingSessionId
+          : buildRegularSessionKey(input.subjectId, input.date, input.timeSlot);
+      const prevSession = allSessions.find((s) => s.id === sessionId);
+      const dayIdx = toMonDayIndex(parseIsoDate(input.date));
+      const cleanSlot = input.timeSlot.trim().slice(0, 10);
+
+      const marker: Session = {
+        id: sessionId,
+        ownerId: uid,
+        subjectId: input.subjectId,
+        ...(activeSemId ? { semId: activeSemId } : {}),
+        date: input.date,
+        day: dayIdx,
+        timeSlot: cleanSlot,
+        type: 'regular',
+        ...(input.component ? { component: input.component } : {}),
+        status: 'U',
+        note: SKIPPED_REGULAR_SESSION_NOTE,
+      };
+      setAllSessions((prev) => [...prev.filter((s) => s.id !== sessionId), marker]);
+      bumpPending();
+
+      const payload: Record<string, unknown> = {
+        ownerId: uid,
+        subjectId: input.subjectId,
+        date: input.date,
+        day: dayIdx,
+        timeSlot: cleanSlot,
+        type: 'regular',
+        status: 'U',
+        note: SKIPPED_REGULAR_SESSION_NOTE,
+        createdAt: prevSession ? parseRestoredCreatedAt(prevSession.createdAt) : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (activeSemId) payload.semId = activeSemId;
+      if (input.component) payload.component = input.component;
+
+      try {
+        await setDoc(doc(db, 'users', uid, 'sessions', sessionId), payload);
+        showToast({
+          message: 'Removed for this date',
+          actionLabel: 'Undo',
+          onAction: async () => {
+            try {
+              if (prevSession) {
+                const restorePayload: Record<string, unknown> = {
+                  ownerId: uid,
+                  subjectId: prevSession.subjectId,
+                  date: prevSession.date,
+                  day: prevSession.day,
+                  timeSlot: prevSession.timeSlot,
+                  type: prevSession.type,
+                  status: prevSession.status,
+                  createdAt: parseRestoredCreatedAt(prevSession.createdAt),
+                  updatedAt: serverTimestamp(),
+                };
+                if (prevSession.semId) restorePayload.semId = prevSession.semId;
+                if (prevSession.component) restorePayload.component = prevSession.component;
+                if (prevSession.endTime) restorePayload.endTime = prevSession.endTime;
+                if (prevSession.room) restorePayload.room = prevSession.room;
+                if (prevSession.note) restorePayload.note = prevSession.note;
+                if (typeof prevSession.notify === 'boolean') restorePayload.notify = prevSession.notify;
+                setAllSessions((prev) =>
+                  prev.map((s) => (s.id === sessionId ? prevSession : s))
+                );
+                await setDoc(doc(db, 'users', uid, 'sessions', sessionId), restorePayload);
+              } else {
+                setAllSessions((prev) => prev.filter((s) => s.id !== sessionId));
+                await deleteDoc(doc(db, 'users', uid, 'sessions', sessionId));
+              }
+              bumpPending();
+            } catch (undoErr) {
+              console.error('Undo skip regular session failed:', undoErr);
+              showToast({ message: 'Could not restore session. Please try again.' });
+            }
+          },
+        });
+      } catch (err) {
+        setAllSessions((prev) =>
+          prevSession
+            ? prev.map((s) => (s.id === sessionId ? prevSession : s))
+            : prev.filter((s) => s.id !== sessionId)
+        );
+        reportWriteError(err, OperationType.WRITE, `users/${uid}/sessions/${sessionId}`);
+      }
+    },
+    [user, allSessions, activeSemId, bumpPending, showToast, reportWriteError]
   );
 
   const addSlotToSubject = useCallback(
@@ -1565,7 +1896,11 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
   );
 
   const saveDaySchedule = useCallback(
-    async (day: number, slotsBySubjectId: Record<string, ScheduleSlot[]>) => {
+    async (
+      day: number,
+      slotsBySubjectId: Record<string, ScheduleSlot[]>,
+      options?: { deleteSessionIds?: string[] }
+    ) => {
       if (!user) return;
       const uid = user.uid;
       const batch = writeBatch(db);
@@ -1581,10 +1916,10 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         ).sort((a, b) => a.startTime.localeCompare(b.startTime));
 
         const prevKey = JSON.stringify(
-          prevDay.map((s) => [s.startTime, s.endTime, s.room || '', s.type || ''])
+          prevDay.map((s) => [s.startTime, s.endTime, s.room || '', s.type || '', s.startDate || '', s.endDate || ''])
         );
         const nextKey = JSON.stringify(
-          nextDay.map((s) => [s.startTime, s.endTime, s.room || '', s.type || ''])
+          nextDay.map((s) => [s.startTime, s.endTime, s.room || '', s.type || '', s.startDate || '', s.endDate || ''])
         );
         if (prevKey === nextKey) continue;
 
@@ -1610,16 +1945,34 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         changedCount += 1;
       }
 
-      if (changedCount === 0) return;
+      const deleteIds = options?.deleteSessionIds?.filter((id) => isValidFirestoreId(id)) || [];
+      if (changedCount === 0 && deleteIds.length === 0) return;
+
+      for (const sid of deleteIds) {
+        batch.delete(doc(db, 'users', uid, 'sessions', sid));
+      }
+
+      if (deleteIds.length > 0) {
+        const delSet = new Set(deleteIds);
+        setAllSessions((prev) => prev.filter((s) => !delSet.has(s.id)));
+      }
 
       try {
         await batch.commit();
         bumpPending();
-        showToast({
-          message: `Updated ${DAYS[day]} schedule (${changedCount} ${
-            changedCount === 1 ? 'subject' : 'subjects'
-          })`,
-        });
+        if (deleteIds.length > 0) {
+          showToast({
+            message: `Updated ${DAYS[day]} schedule · removed ${deleteIds.length} marked ${
+              deleteIds.length === 1 ? 'record' : 'records'
+            }`,
+          });
+        } else {
+          showToast({
+            message: `Updated ${DAYS[day]} schedule (${changedCount} ${
+              changedCount === 1 ? 'subject' : 'subjects'
+            })`,
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/subjects`);
       }
@@ -1760,8 +2113,17 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
   );
 
   const toggleHolidayDate = useCallback(
-    async (dateIso: string) => {
+    async (
+      dateIso: string,
+      options?: {
+        cancelScope?: HolidayCancelScope;
+        target?: 'regular' | 'all';
+        keepMarked?: boolean;
+        markTasksCompleted?: boolean;
+      }
+    ) => {
       if (!user) return;
+      const uid = user.uid;
       if (!activeSemId) {
         showToast({ message: 'Create a semester first to mark holidays' });
         return;
@@ -1836,17 +2198,226 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         return;
       }
 
-      await addCalItem({
+      const holidayId = makeDocId('holiday');
+      const cleanDate = dateIso.slice(0, 20);
+      const holidayDoc: CalItem = {
+        id: holidayId,
+        ownerId: uid,
+        semId: activeSemId,
+        day: dayIdx,
+        date: cleanDate,
+        timeSlot: '00:00',
         kind: 'holiday',
         title: 'Holiday',
-        day: dayIdx,
-        date: dateIso,
-        timeSlot: '00:00',
-        isTemplate: false,
+        done: false,
         notify: false,
-      });
+        isTemplate: false,
+      };
+      const holidayPayload: Record<string, unknown> = {
+        ownerId: uid,
+        semId: activeSemId,
+        day: dayIdx,
+        date: cleanDate,
+        timeSlot: '00:00',
+        kind: 'holiday',
+        title: 'Holiday',
+        done: false,
+        notify: false,
+        isTemplate: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const scope = options?.cancelScope;
+      const target = options?.target;
+      const keepMarked = options?.keepMarked !== false;
+      const markTasksCompleted = Boolean(options?.markTasksCompleted);
+      const hasAction = Boolean(scope || target);
+      const semWindow = semesters.find((s) => s.id === activeSemId) || null;
+      const plan = hasAction
+        ? computeHolidayCancelPlan({
+            ownerId: uid,
+            semId: activeSemId,
+            dateIso: cleanDate,
+            scope,
+            target,
+            keepMarked,
+            markTasksCompleted,
+            subjects,
+            sessions: allSessions,
+            calItems,
+            semester: semWindow,
+          })
+        : { toUpdate: [], toCreate: [], tasksToComplete: [], tasksToSkip: [] };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', uid, 'calItems', holidayId), holidayPayload);
+
+      const nextSessionsById = new Map<string, Session>();
+      const prevSessionsById = new Map<string, Session>();
+      const createdIds: string[] = [];
+      const prevTasksById = new Map<string, CalItem>();
+      const nextTasksById = new Map<string, CalItem>();
+
+      for (const existing of plan.toUpdate) {
+        prevSessionsById.set(existing.id, existing);
+        const updated: Session = { ...existing, status: 'C' };
+        nextSessionsById.set(existing.id, updated);
+        batch.update(doc(db, 'users', uid, 'sessions', existing.id), {
+          status: 'C',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const created of plan.toCreate) {
+        createdIds.push(created.id);
+        nextSessionsById.set(created.id, created);
+        const payload: Record<string, unknown> = {
+          ownerId: uid,
+          semId: activeSemId,
+          subjectId: created.subjectId,
+          date: created.date,
+          day: created.day,
+          timeSlot: created.timeSlot,
+          type: created.type,
+          component: created.component || 'class',
+          status: 'C',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (created.endTime) payload.endTime = created.endTime;
+        if (created.room) payload.room = created.room;
+        batch.set(doc(db, 'users', uid, 'sessions', created.id), payload);
+      }
+
+      // Mark pending tasks as completed (NEVER delete or hide/skip tasks)
+      for (const t of plan.tasksToComplete) {
+        prevTasksById.set(t.id, t);
+        if (t.isTemplate) {
+          const prevDone = Array.isArray(t.completedDates) ? t.completedDates : [];
+          const nextDone = prevDone.includes(cleanDate)
+            ? prevDone
+            : [...prevDone, cleanDate].slice(-MAX_TASK_DATE_LIST);
+          nextTasksById.set(t.id, { ...t, completedDates: nextDone });
+          batch.update(doc(db, 'users', uid, 'calItems', t.id), {
+            completedDates: nextDone,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          nextTasksById.set(t.id, { ...t, done: true });
+          batch.update(doc(db, 'users', uid, 'calItems', t.id), {
+            done: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      // Optimistic updates for Calendar, Dashboard, Heatmap, Subjects & SubjectDetail
+      setAllCalItems((prev) =>
+        [
+          ...prev
+            .filter((c) => c.id !== holidayId)
+            .map((c) => nextTasksById.get(c.id) || c),
+          holidayDoc,
+        ].sort((a, b) => a.timeSlot.localeCompare(b.timeSlot))
+      );
+      if (nextSessionsById.size > 0) {
+        setAllSessions((prev) => {
+          const kept = prev.filter((s) => !nextSessionsById.has(s.id));
+          return [...kept, ...Array.from(nextSessionsById.values())];
+        });
+      }
+
+      try {
+        await batch.commit();
+        bumpPending();
+        const taskSuffix =
+          plan.tasksToComplete.length > 0
+            ? ` · ${plan.tasksToComplete.length} ${
+                plan.tasksToComplete.length === 1 ? 'task' : 'tasks'
+              } completed`
+            : '';
+        const isAll = target === 'all' || scope === 'pending_all' || scope === 'overwrite_all';
+        const isOverwrite = !keepMarked || scope === 'overwrite_all';
+        const toastMsg = !hasAction
+          ? 'Marked as holiday'
+          : `Holiday marked — ${isAll ? 'all' : 'regular'} classes cancelled${
+              isOverwrite ? ' (overwritten)' : ' (marked kept)'
+            }${taskSuffix}.`;
+
+        showToast({
+          message: toastMsg,
+          actionLabel: 'Undo',
+          onAction: async () => {
+            try {
+              const undoBatch = writeBatch(db);
+              undoBatch.delete(doc(db, 'users', uid, 'calItems', holidayId));
+              for (const cid of createdIds) {
+                undoBatch.delete(doc(db, 'users', uid, 'sessions', cid));
+              }
+              for (const prevSess of prevSessionsById.values()) {
+                undoBatch.update(doc(db, 'users', uid, 'sessions', prevSess.id), {
+                  status: prevSess.status,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              for (const prevTask of prevTasksById.values()) {
+                if (prevTask.isTemplate) {
+                  undoBatch.update(doc(db, 'users', uid, 'calItems', prevTask.id), {
+                    completedDates: Array.isArray(prevTask.completedDates)
+                      ? prevTask.completedDates
+                      : [],
+                    updatedAt: serverTimestamp(),
+                  });
+                } else {
+                  undoBatch.update(doc(db, 'users', uid, 'calItems', prevTask.id), {
+                    done: Boolean(prevTask.done),
+                    updatedAt: serverTimestamp(),
+                  });
+                }
+              }
+
+              setAllCalItems((prev) =>
+                prev
+                  .filter((c) => c.id !== holidayId)
+                  .map((c) => prevTasksById.get(c.id) || c)
+              );
+              if (createdIds.length > 0 || prevSessionsById.size > 0) {
+                const createdSet = new Set(createdIds);
+                setAllSessions((prev) => {
+                  const kept = prev.filter(
+                    (s) => !createdSet.has(s.id) && !prevSessionsById.has(s.id)
+                  );
+                  return [...kept, ...Array.from(prevSessionsById.values())];
+                });
+              }
+              await undoBatch.commit();
+              bumpPending();
+            } catch (undoErr) {
+              console.error('Undo holiday action failed:', undoErr);
+              showToast({ message: 'Could not undo holiday action. Please try again.' });
+            }
+          },
+        });
+      } catch (err) {
+        setAllCalItems((prev) =>
+          prev
+            .filter((c) => c.id !== holidayId)
+            .map((c) => prevTasksById.get(c.id) || c)
+        );
+        if (createdIds.length > 0 || prevSessionsById.size > 0) {
+          const createdSet = new Set(createdIds);
+          setAllSessions((prev) => {
+            const kept = prev.filter(
+              (s) => !createdSet.has(s.id) && !prevSessionsById.has(s.id)
+            );
+            return [...kept, ...Array.from(prevSessionsById.values())];
+          });
+        }
+        reportWriteError(err, OperationType.WRITE, `users/${uid}/calItems`);
+      }
     },
-    [user, activeSemId, calItems, bumpPending, addCalItem, showToast]
+    [user, activeSemId, semesters, calItems, allSessions, subjects, bumpPending, showToast, reportWriteError]
   );
 
   const toggleHolidayDay = useCallback(
@@ -2389,6 +2960,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         addExtraSession,
         updateSession,
         deleteSession,
+        skipRegularSessionOnDate,
         addSlotToSubject,
         removeSlotFromSubject,
         saveDaySchedule,
@@ -2400,6 +2972,7 @@ export function SketchbookDataProvider({ children }: { children: React.ReactNode
         toggleHolidayDate,
         toggleHolidayDay,
         syncNow,
+        fetchSessionsForSemester,
         fetchFullExportData,
         importBackupJson,
       }}

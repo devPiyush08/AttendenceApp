@@ -114,12 +114,12 @@ export function CalItemDialog({
         <DialogHeader>
           <DialogTitle>{editing ? 'Edit Task' : 'Add Task'}</DialogTitle>
           <DialogDescription>
-            Tasks and reminders live on your calendar only — they never affect attendance %.
+            Calendar only — never affects attendance %.
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-3.5">
-          <label className="flex flex-col gap-1">
+        <form onSubmit={handleSubmit} className="mt-3 flex min-w-0 max-w-full flex-col gap-3.5">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
               Title
             </span>
@@ -129,12 +129,12 @@ export function CalItemDialog({
               onChange={(e) => setTitle(e.target.value)}
               maxLength={MAX_CAL_TITLE_LEN}
               placeholder="e.g. Submit OS assignment"
-              className="sk-input px-3 py-2 text-[13px] font-medium"
+              className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px] font-medium"
               required
             />
           </label>
 
-          <label className="flex flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
               Details / Room (optional)
             </span>
@@ -144,20 +144,20 @@ export function CalItemDialog({
               onChange={(e) => setSubtitle(e.target.value)}
               maxLength={MAX_CAL_SUBTITLE_LEN}
               placeholder="e.g. Lab 302 · Bring notebook"
-              className="sk-input px-3 py-2 text-[13px]"
+              className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px]"
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid min-w-0 grid-cols-2 gap-2.5">
             {isTemplate ? (
-              <label className="flex flex-col gap-1">
+              <label className="flex min-w-0 flex-col gap-1">
                 <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                   Day of Week
                 </span>
                 <select
                   value={day}
                   onChange={(e) => setDay(Number(e.target.value))}
-                  className="sk-input px-3 py-2 text-[13px] font-semibold"
+                  className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px] font-semibold"
                 >
                   {DAYS.map((d, i) => (
                     <option key={d} value={i}>
@@ -167,7 +167,7 @@ export function CalItemDialog({
                 </select>
               </label>
             ) : (
-              <label className="flex flex-col gap-1">
+              <label className="flex min-w-0 flex-col gap-1">
                 <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                   Date
                 </span>
@@ -181,13 +181,13 @@ export function CalItemDialog({
                       setDay(toMonDayIndex(parseIsoDate(nextDate)));
                     }
                   }}
-                  className="sk-input px-3 py-2 text-[13px]"
+                  className="sk-input w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] sm:px-3"
                   required
                 />
               </label>
             )}
 
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                 Time
               </span>
@@ -195,7 +195,7 @@ export function CalItemDialog({
                 type="time"
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value)}
-                className="sk-input px-3 py-2 text-[13px]"
+                className="sk-input w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] sm:px-3"
                 required
               />
             </label>
@@ -215,9 +215,9 @@ export function CalItemDialog({
           <div className="flex flex-col gap-2.5 rounded-[11px] px-3 py-2.5" style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border-soft)' }}>
             <label className="flex cursor-pointer items-center justify-between">
               <div className="pr-2">
-                <span className="block text-[12.5px] font-semibold">Notification reminder (optional)</span>
+                <span className="block text-[12.5px] font-semibold">Reminder notification</span>
                 <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                  Get alerted for this task
+                  Get alerted at this time
                 </span>
               </div>
               <button

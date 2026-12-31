@@ -139,9 +139,7 @@ export function ImportScheduleDialog({
         <DialogHeader className="min-w-0">
           <DialogTitle>Import Schedule</DialogTitle>
           <DialogDescription className="break-words">
-            Upload a <code className="font-mono text-[11px]">.csv</code> exported from the{' '}
-            <b className="font-semibold">Fill_Here</b> sheet tab
-            {semesterName ? ` into ${semesterName}` : ''}.
+            Import your timetable CSV{semesterName ? ` into ${semesterName}` : ''}.
           </DialogDescription>
         </DialogHeader>
 
@@ -213,7 +211,7 @@ export function ImportScheduleDialog({
                 {fileName ? `Loaded: ${fileName}` : 'Click to upload .csv file'}
               </span>
               <span className="block w-full min-w-0 truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                {fileName ? 'Tap to choose a different file' : 'or drag and drop your Fill_Here.csv here'}
+                {fileName ? 'Tap to choose a different file' : 'or drag & drop a .csv file here'}
               </span>
             </button>
 
@@ -357,24 +355,20 @@ export function ImportScheduleDialog({
             )}
           </section>
 
-          {/* Section B — Don't have a CSV yet? */}
+          {/* Section B — Template, Prebuilt Sheets & Format Preview */}
           <section
-            className="min-w-0 space-y-1.5 overflow-hidden rounded-[13px] p-2.5"
+            className="min-w-0 space-y-2 overflow-hidden rounded-[13px] p-2.5"
             style={{
               background: 'var(--honey-bg)',
               border: '1.6px dashed var(--border)',
             }}
           >
-            <div
-              className="flex min-w-0 flex-wrap items-center justify-between gap-2"
-              style={{ color: 'var(--honey-ink)' }}
-            >
-              <span className="min-w-0 text-[12.5px] font-bold">Don&apos;t have a CSV yet?</span>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <a
                 href={SCHEDULE_TEMPLATE_SHEET_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="sk-btn inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[9px] px-2.5 py-1 text-[11px] font-bold no-underline"
+                className="sk-btn inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[9px] px-2.5 py-1.5 text-[11px] font-bold no-underline"
                 style={{
                   background: 'var(--surface)',
                   color: 'var(--ink)',
@@ -383,23 +377,59 @@ export function ImportScheduleDialog({
                 <span>Open Template</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
               </a>
+              <a
+                href="https://drive.google.com/drive/folders/1ADP2-O8ArTOsq8kEWwCGyckiTKqiipg_?usp=drive_link"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="sk-btn inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[9px] px-2.5 py-1.5 text-[11px] font-bold no-underline"
+                style={{
+                  background: 'var(--surface-2)',
+                  color: 'var(--ink)',
+                }}
+              >
+                <span>Prebuilt Sheets</span>
+                <ExternalLink className="h-3 w-3 shrink-0" />
+              </a>
             </div>
 
-            <ol
-              className="m-0 list-decimal space-y-0.5 pl-4 text-[11px] leading-snug"
-              style={{ color: 'var(--ink-soft)' }}
+            <div
+              className="w-full min-w-0 overflow-x-auto rounded-[9px]"
+              style={{
+                background: 'var(--surface)',
+                border: '1.4px solid var(--border-soft)',
+              }}
             >
-              <li>Open the Google Sheet template using the button above.</li>
-              <li>
-                Click <b style={{ color: 'var(--ink)' }}>File → Make a copy</b> in Google Sheets.
-              </li>
-              <li>
-                Fill your classes in the <b style={{ color: 'var(--ink)' }}>Fill_Here</b> tab (skip Lunch/Breaks/Holidays).
-              </li>
-              <li>
-                Click <b style={{ color: 'var(--ink)' }}>File → Download → Comma Separated Values (.csv)</b> and upload it above.
-              </li>
-            </ol>
+              <table className="w-full min-w-[380px] border-collapse text-left text-[10.5px] leading-tight">
+                <thead>
+                  <tr
+                    style={{
+                      background: 'var(--surface-2)',
+                      color: 'var(--muted)',
+                      borderBottom: '1.2px solid var(--border-soft)',
+                    }}
+                  >
+                    {['Day', 'Start', 'End', 'Subject', 'Code', 'Type', 'Room'].map((h) => (
+                      <th key={h} className="px-2 py-1 font-bold uppercase tracking-wide whitespace-nowrap">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr style={{ color: 'var(--ink)' }}>
+                    {['Mon', '10:00', '10:55', 'DBMS', 'CS2003', 'class', 'L105'].map((v) => (
+                      <td key={v} className="tabular px-2 py-1 font-medium whitespace-nowrap">
+                        {v}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <p className="m-0 text-[10.5px] font-semibold" style={{ color: 'var(--muted)' }}>
+              Google Sheet → File → Download → .csv
+            </p>
           </section>
 
           {/* Actions */}

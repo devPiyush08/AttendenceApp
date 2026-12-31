@@ -33,6 +33,10 @@ export interface ScheduleSlot {
   room?: string;
   /** Optional component tag ('class' | 'lab'); defaults to 'class' for legacy slots */
   type?: SubjectComponent;
+  /** Optional additive YYYY-MM-DD slot start date (defaults to active semester start) */
+  startDate?: string;
+  /** Optional additive YYYY-MM-DD slot end date (defaults to active semester end) */
+  endDate?: string;
 }
 
 export interface Semester {
@@ -66,6 +70,15 @@ export interface Subject {
   components?: SubjectComponent[];
   /** Optional toggle to display Class and Lab progress separately on Dashboard. Defaults to false (Combined %). */
   separateOnDashboard?: boolean;
+  /** Optional additive YYYY-MM-DD subject start/end date window (defaults to active semester) */
+  startDate?: string;
+  endDate?: string;
+  /** Optional additive YYYY-MM-DD overrides for Class (lecture) sessions */
+  classStartDate?: string;
+  classEndDate?: string;
+  /** Optional additive YYYY-MM-DD overrides for Lab sessions */
+  labStartDate?: string;
+  labEndDate?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -120,9 +133,7 @@ export function isCalItemDoneOnDate(item: CalItem, dateIso: string): boolean {
 
 export function isCalItemSkippedOnDate(item: CalItem, dateIso: string): boolean {
   return Boolean(
-    item.isTemplate &&
-      Array.isArray(item.skippedDates) &&
-      item.skippedDates.includes(dateIso)
+    Array.isArray(item.skippedDates) && item.skippedDates.includes(dateIso)
   );
 }
 
@@ -167,6 +178,27 @@ export interface SubjectStats {
   hasData: boolean;
   canSkipCount: number;
   needMoreCount: number;
+}
+
+/**
+ * A session enriched with virtual-projection metadata so UI views can
+ * seamlessly unify persisted Firestore logs with dynamically projected
+ * scheduled classes without double-counting or dropping entries.
+ */
+export interface ProjectedSession extends Session {
+  isVirtual?: boolean;
+  slotStartTime?: string;
+  slotEndTime?: string;
+  slotRoom?: string;
+}
+
+export interface ProjectSessionsOptions {
+  semester?: Pick<Semester, 'startDate' | 'endDate' | 'createdAt'> | null;
+  calItems?: CalItem[];
+  startDate?: string;
+  endDate?: string;
+  todayIso?: string;
+  includeVirtual?: boolean;
 }
 
 export function isValidFirestoreId(id: string): boolean {
@@ -222,6 +254,571 @@ export function isWithinSemester(
   if (startDate && dateStr < startDate) return false;
   if (endDate && dateStr > endDate) return false;
   return true;
+}
+
+/**
+ * Single resolution hierarchy for a slot/component's effective `{ startDate, endDate }`:
+ * 1. Slot's own `startDate`/`endDate` (Day Editor)
+ * 2. Component's range (`classStartDate`/`classEndDate` or `labStartDate`/`labEndDate`)
+ * 3. Subject's `startDate`/`endDate`
+ * 4. Active semester's `startDate`/`endDate`
+ */
+export function resolveEffectiveSlotWindow(
+  slot?: Partial<Pick<ScheduleSlot, 'startDate' | 'endDate' | 'type'>> | null,
+  subject?: Partial<
+    Pick<
+      Subject,
+      | 'startDate'
+      | 'endDate'
+      | 'classStartDate'
+      | 'classEndDate'
+      | 'labStartDate'
+      | 'labEndDate'
+    >
+  > | null,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): { startDate?: string; endDate?: string } {
+  const isLab = slot?.type === 'lab';
+  const compStart = isLab ? subject?.labStartDate : subject?.classStartDate;
+  const compEnd = isLab ? subject?.labEndDate : subject?.classEndDate;
+  const startDate =
+    slot?.startDate || compStart || subject?.startDate || semester?.startDate || undefined;
+  const endDate =
+    slot?.endDate || compEnd || subject?.endDate || semester?.endDate || undefined;
+  return {
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+  };
+}
+
+/**
+ * Resolves the effective range for a Subject tab (`'class' | 'lab' | 'combined'`).
+ */
+export function resolveSubjectComponentWindow(
+  subject?: Partial<
+    Pick<
+      Subject,
+      | 'startDate'
+      | 'endDate'
+      | 'classStartDate'
+      | 'classEndDate'
+      | 'labStartDate'
+      | 'labEndDate'
+    >
+  > | null,
+  component: 'class' | 'lab' | 'combined' = 'combined',
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): { startDate?: string; endDate?: string } {
+  if (component === 'class' || component === 'lab') {
+    return resolveEffectiveSlotWindow({ type: component }, subject, semester);
+  }
+  const startDate = subject?.startDate || semester?.startDate || undefined;
+  const endDate = subject?.endDate || semester?.endDate || undefined;
+  return {
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+  };
+}
+
+/**
+ * Derives clean Subject / Class / Lab date windows from active `components`.
+ * - Ignores and clears any range for unchecked components.
+ * - Omits component dates that equal the semester default.
+ * - Derives subject-level `startDate`/`endDate` as min start / max end of active
+ *   component ranges (omitted when equal to semester default).
+ */
+export function deriveSubjectDateRanges(
+  components: SubjectComponent[],
+  input: {
+    classStartDate?: string;
+    classEndDate?: string;
+    labStartDate?: string;
+    labEndDate?: string;
+  },
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): {
+  startDate?: string;
+  endDate?: string;
+  classStartDate?: string;
+  classEndDate?: string;
+  labStartDate?: string;
+  labEndDate?: string;
+} {
+  const semStart = semester?.startDate || undefined;
+  const semEnd = semester?.endDate || undefined;
+  const hasClass = components.includes('class');
+  const hasLab = components.includes('lab');
+  const clean = (v?: string) => (v && v.trim() ? v.trim() : undefined);
+
+  const cStartRaw = hasClass ? clean(input.classStartDate) : undefined;
+  const cEndRaw = hasClass ? clean(input.classEndDate) : undefined;
+  const lStartRaw = hasLab ? clean(input.labStartDate) : undefined;
+  const lEndRaw = hasLab ? clean(input.labEndDate) : undefined;
+
+  const classStartDate = cStartRaw && cStartRaw !== semStart ? cStartRaw : undefined;
+  const classEndDate = cEndRaw && cEndRaw !== semEnd ? cEndRaw : undefined;
+  const labStartDate = lStartRaw && lStartRaw !== semStart ? lStartRaw : undefined;
+  const labEndDate = lEndRaw && lEndRaw !== semEnd ? lEndRaw : undefined;
+
+  const activeStarts: string[] = [];
+  const activeEnds: string[] = [];
+  if (hasClass) {
+    if (cStartRaw || semStart) activeStarts.push(cStartRaw || semStart!);
+    if (cEndRaw || semEnd) activeEnds.push(cEndRaw || semEnd!);
+  }
+  if (hasLab) {
+    if (lStartRaw || semStart) activeStarts.push(lStartRaw || semStart!);
+    if (lEndRaw || semEnd) activeEnds.push(lEndRaw || semEnd!);
+  }
+
+  const minStart = activeStarts.length > 0 ? activeStarts.reduce((a, b) => (a < b ? a : b)) : undefined;
+  const maxEnd = activeEnds.length > 0 ? activeEnds.reduce((a, b) => (a > b ? a : b)) : undefined;
+
+  return {
+    startDate: minStart && minStart !== semStart ? minStart : undefined,
+    endDate: maxEnd && maxEnd !== semEnd ? maxEnd : undefined,
+    classStartDate,
+    classEndDate,
+    labStartDate,
+    labEndDate,
+  };
+}
+
+/** Compact local short date range label, e.g. `Aug 4 – Oct 30`. */
+export function formatShortDateRange(
+  window?: { startDate?: string; endDate?: string } | null
+): string {
+  if (!window) return '';
+  if (window.startDate && window.endDate) {
+    return `${formatShortDate(window.startDate)} – ${formatShortDate(window.endDate)}`;
+  }
+  if (window.startDate) return `From ${formatShortDate(window.startDate)}`;
+  if (window.endDate) return `Until ${formatShortDate(window.endDate)}`;
+  return '';
+}
+
+/**
+ * Returns a concise custom date-range label for a Subject card ONLY when the
+ * subject (or its Class/Lab component) differs from the semester default window.
+ */
+export function getSubjectCustomRangeLabel(
+  subject?: Subject | null,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null,
+  sessions?: Pick<Session, 'subjectId' | 'component'>[]
+): string | null {
+  if (!subject) return null;
+  const semStart = semester?.startDate || undefined;
+  const semEnd = semester?.endDate || undefined;
+  const differs = (w: { startDate?: string; endDate?: string }) =>
+    (w.startDate || undefined) !== semStart || (w.endDate || undefined) !== semEnd;
+
+  const classWin = resolveEffectiveSlotWindow({ type: 'class' }, subject, semester);
+  const labWin = resolveEffectiveSlotWindow({ type: 'lab' }, subject, semester);
+  const comps = getSubjectComponents(subject, sessions);
+  const hasBoth = comps.includes('class') && comps.includes('lab');
+  const classDiff = differs(classWin);
+  const labDiff = differs(labWin);
+
+  if (hasBoth) {
+    if (!classDiff && !labDiff) return null;
+    if (
+      classWin.startDate === labWin.startDate &&
+      classWin.endDate === labWin.endDate
+    ) {
+      return formatShortDateRange(classWin);
+    }
+    const parts: string[] = [];
+    if (classDiff) parts.push(`Class: ${formatShortDateRange(classWin)}`);
+    if (labDiff) parts.push(`Lab: ${formatShortDateRange(labWin)}`);
+    return parts.join(' · ');
+  }
+
+  const singleWin = comps[0] === 'lab' ? labWin : classWin;
+  return differs(singleWin) ? formatShortDateRange(singleWin) : null;
+}
+
+/**
+ * Always returns the active date-range label for a Subject's active component(s)
+ * (`Class` / `Lab`), even when equal to the semester default window.
+ */
+export function getSubjectActiveRangeLabel(
+  subject?: Subject | null,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null,
+  sessions?: Pick<Session, 'subjectId' | 'component'>[]
+): string | null {
+  if (!subject) return null;
+  const classWin = resolveEffectiveSlotWindow({ type: 'class' }, subject, semester);
+  const labWin = resolveEffectiveSlotWindow({ type: 'lab' }, subject, semester);
+  const comps = getSubjectComponents(subject, sessions);
+  const hasBoth = comps.includes('class') && comps.includes('lab');
+  if (hasBoth) {
+    if (
+      classWin.startDate === labWin.startDate &&
+      classWin.endDate === labWin.endDate
+    ) {
+      return formatShortDateRange(classWin) || null;
+    }
+    const parts: string[] = [];
+    const cLabel = formatShortDateRange(classWin);
+    const lLabel = formatShortDateRange(labWin);
+    if (cLabel) parts.push(`Class: ${cLabel}`);
+    if (lLabel) parts.push(`Lab: ${lLabel}`);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
+  const singleWin = comps[0] === 'lab' ? labWin : classWin;
+  return formatShortDateRange(singleWin) || null;
+}
+
+/**
+ * Computes the safe recurring-slot update when stopping a weekly slot from `stopFromDate`.
+ * Sets `endDate` to the calendar day before `stopFromDate` so earlier history & heatmap
+ * remain intact. Returns `action: 'remove'` when `stopFromDate` is on or before the slot start.
+ */
+export function stopSlotFromDate(
+  slot: Pick<ScheduleSlot, 'startDate' | 'endDate' | 'type'>,
+  stopFromDate: string,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null,
+  subject?: Partial<
+    Pick<
+      Subject,
+      | 'startDate'
+      | 'endDate'
+      | 'classStartDate'
+      | 'classEndDate'
+      | 'labStartDate'
+      | 'labEndDate'
+    >
+  > | null
+): { action: 'remove' } | { action: 'update'; endDate: string } {
+  const eff = resolveEffectiveSlotWindow(slot, subject, semester);
+  if (eff.startDate && stopFromDate <= eff.startDate) {
+    return { action: 'remove' };
+  }
+  const dayBefore = toIsoDate(addDays(parseIsoDate(stopFromDate), -1));
+  if (eff.startDate && dayBefore < eff.startDate) {
+    return { action: 'remove' };
+  }
+  const clampedEnd =
+    semester?.endDate && dayBefore > semester.endDate ? semester.endDate : dayBefore;
+  return { action: 'update', endDate: clampedEnd };
+}
+
+/**
+ * Pure YYYY-MM-DD range check for an individual weekly slot using the single
+ * resolution hierarchy (`slot` > `component` > `subject` > `semester`),
+ * still clamped strictly within the semester window.
+ */
+export function isWithinSlotRange(
+  dateStr: string,
+  slot: Pick<ScheduleSlot, 'startDate' | 'endDate' | 'type'>,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null,
+  subject?: Partial<
+    Pick<
+      Subject,
+      | 'startDate'
+      | 'endDate'
+      | 'classStartDate'
+      | 'classEndDate'
+      | 'labStartDate'
+      | 'labEndDate'
+    >
+  > | null
+): boolean {
+  if (!isWithinSemester(dateStr, semester)) return false;
+  const eff = resolveEffectiveSlotWindow(slot, subject, semester);
+  if (eff.startDate && dateStr < eff.startDate) return false;
+  if (eff.endDate && dateStr > eff.endDate) return false;
+  return true;
+}
+
+/**
+ * Finds persisted **marked** (`P` / `A` / `C`) sessions belonging to a subject
+ * that fall outside proposed Subject / Class / Lab date ranges.
+ * Each session is checked against its own component (`class` vs `lab`) window.
+ * Never includes unlogged `U` docs, skipped markers, or Tasks.
+ */
+export function findSubjectOutOfRangeMarkedSessions(
+  subjectId: string,
+  nextRanges: Partial<
+    Pick<
+      Subject,
+      | 'startDate'
+      | 'endDate'
+      | 'classStartDate'
+      | 'classEndDate'
+      | 'labStartDate'
+      | 'labEndDate'
+    >
+  >,
+  sessions: Session[],
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): Session[] {
+  return sessions.filter((s) => {
+    if (s.subjectId !== subjectId) return false;
+    if (isSkippedRegularSession(s) || s.status === 'U') return false;
+    const comp: SubjectComponent = s.component === 'lab' ? 'lab' : 'class';
+    const eff = resolveEffectiveSlotWindow({ type: comp }, nextRanges, semester);
+    const dateKey = normalizeLocalDateKey(s.date) || s.date;
+    return !isWithinSemester(dateKey, eff);
+  });
+}
+
+/**
+ * Validates whether a session date is within both the semester window and the
+ * subject/component's effective window (`resolveEffectiveSlotWindow`).
+ * Returns a human-readable error message when blocked, or `null` when valid.
+ */
+export function validateSessionDateInWindow(
+  dateIso: string,
+  component: SubjectComponent,
+  subject?: Partial<
+    Pick<
+      Subject,
+      | 'name'
+      | 'startDate'
+      | 'endDate'
+      | 'classStartDate'
+      | 'classEndDate'
+      | 'labStartDate'
+      | 'labEndDate'
+    >
+  > | null,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): string | null {
+  if (!dateIso) return 'Please pick a valid date.';
+  if (semester && !isWithinSemester(dateIso, semester)) {
+    const rangeLabel = formatSemesterWindowLabel(semester);
+    return `You are outside the semester range (${rangeLabel}).`;
+  }
+  if (subject) {
+    const eff = resolveEffectiveSlotWindow({ type: component }, subject, semester);
+    if (!isWithinSemester(dateIso, eff)) {
+      const compLabel = component === 'lab' ? 'Lab' : 'Class';
+      const rangeLabel = formatShortDateRange(eff);
+      return `Cannot add: date is outside ${subject.name || 'subject'} ${compLabel} range (${rangeLabel}).`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds persisted **marked** (`P` / `A` / `C`) regular sessions belonging to a
+ * specific weekly slot that fall outside a proposed `[startDate, endDate]` range.
+ * Never includes unlogged `U` docs, skipped markers, or Tasks.
+ */
+export function findSlotOutOfRangeMarkedSessions(
+  subjectId: string,
+  day: number,
+  slotStartTime: string,
+  sessions: Session[],
+  nextRange: Pick<ScheduleSlot, 'startDate' | 'endDate'>,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): Session[] {
+  if (!nextRange.startDate && !nextRange.endDate) return [];
+  return sessions.filter((s) => {
+    if (s.subjectId !== subjectId || s.type !== 'regular') return false;
+    if (isSkippedRegularSession(s) || s.status === 'U') return false;
+    if (s.day !== day) return false;
+    const canonId = buildRegularSessionKey(subjectId, s.date, slotStartTime);
+    if (s.id !== canonId && s.timeSlot !== slotStartTime) return false;
+    const dateKey = normalizeLocalDateKey(s.date) || s.date;
+    return !isWithinSlotRange(dateKey, nextRange, semester);
+  });
+}
+
+/**
+ * Formats a semester window into a readable local date range label,
+ * e.g. `Aug 4, 2026 – Nov 30, 2026`.
+ */
+export function formatSemesterWindowLabel(
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): string {
+  if (!semester) return '';
+  const fmt = (iso: string) =>
+    parseIsoDate(iso).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  if (semester.startDate && semester.endDate) {
+    return `${fmt(semester.startDate)} – ${fmt(semester.endDate)}`;
+  }
+  if (semester.startDate) return `From ${fmt(semester.startDate)}`;
+  if (semester.endDate) return `Until ${fmt(semester.endDate)}`;
+  return '';
+}
+
+export const SKIPPED_REGULAR_SESSION_NOTE = '__skipped_regular_slot__';
+
+export type HolidayCancelScope = 'pending_regular' | 'pending_all' | 'overwrite_all';
+
+export interface HolidayCancelPlan {
+  /** Existing persisted sessions to update to status 'C' */
+  toUpdate: Session[];
+  /** Newly materialized regular sessions to create with status 'C' */
+  toCreate: Session[];
+  /** Tasks to mark as completed on `dateIso` when `markTasksCompleted` is ON (never deleted or hidden) */
+  tasksToComplete: CalItem[];
+  /** Legacy alias kept for compatibility (always empty unless legacy `includeTasks` skip is explicitly requested) */
+  tasksToSkip: CalItem[];
+}
+
+/**
+ * Computes the exact session updates/creates and optional task completions for a Holiday action on `dateIso`.
+ * - `target`: `'regular' | 'all'` (defaults derived from legacy `scope`).
+ * - `keepMarked`: defaults `true` — preserves already-marked `P`/`A`/`C` sessions when `true`,
+ *   overwrites `P`/`A` to `C` when `false`.
+ * - `markTasksCompleted`: defaults `false` — when `true`, checks pending tasks on `dateIso`
+ *   as completed (never deletes or hides tasks).
+ */
+export function computeHolidayCancelPlan(input: {
+  ownerId: string;
+  semId?: string;
+  dateIso: string;
+  scope?: HolidayCancelScope;
+  target?: 'regular' | 'all';
+  keepMarked?: boolean;
+  markTasksCompleted?: boolean;
+  subjects: Subject[];
+  sessions: Session[];
+  calItems?: CalItem[];
+  /** @deprecated Prefer `markTasksCompleted` (checks tasks instead of hiding/skipping them). */
+  includeTasks?: boolean;
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null;
+}): HolidayCancelPlan {
+  const {
+    ownerId,
+    semId,
+    dateIso,
+    scope,
+    subjects,
+    sessions,
+    calItems = [],
+    includeTasks = false,
+    semester,
+  } = input;
+  const effectiveTarget: 'regular' | 'all' =
+    input.target ?? (scope === 'pending_all' || scope === 'overwrite_all' ? 'all' : 'regular');
+  const overwrite =
+    input.keepMarked !== undefined ? !input.keepMarked : scope === 'overwrite_all';
+  const markTasksCompleted = Boolean(input.markTasksCompleted);
+  const dayIdx = toMonDayIndex(parseIsoDate(dateIso));
+  const daySessions = sessions.filter(
+    (s) =>
+      (!semId || s.semId === semId) &&
+      (normalizeLocalDateKey(s.date) || s.date) === dateIso &&
+      !isSkippedRegularSession(s)
+  );
+  const allDayRaw = sessions.filter(
+    (s) => (!semId || s.semId === semId) && (normalizeLocalDateKey(s.date) || s.date) === dateIso
+  );
+  const matchedIds = new Set<string>();
+  const toUpdate: Session[] = [];
+  const toCreate: Session[] = [];
+
+  for (const subj of subjects) {
+    const defaultComp: SubjectComponent = getSubjectComponents(subj, sessions)[0] || 'class';
+    const slots = (subj.schedule || []).filter((sl) => sl.day === dayIdx);
+    for (const sl of slots) {
+      if (!isWithinSlotRange(dateIso, sl, semester, subj)) continue;
+      const existing = matchSessionToSlot(subj.id, dateIso, sl, allDayRaw, matchedIds);
+      if (existing) {
+        if (isSkippedRegularSession(existing)) continue;
+        if (existing.status === 'C') continue;
+        if (!overwrite && existing.status !== 'U') continue;
+        toUpdate.push(existing);
+      } else {
+        const canonId = buildRegularSessionKey(subj.id, dateIso, sl.startTime);
+        const comp: SubjectComponent =
+          sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultComp;
+        toCreate.push({
+          id: canonId,
+          ownerId,
+          ...(semId ? { semId } : {}),
+          subjectId: subj.id,
+          date: dateIso,
+          day: dayIdx,
+          timeSlot: sl.startTime,
+          ...(sl.endTime ? { endTime: sl.endTime } : {}),
+          ...(sl.room ? { room: sl.room } : {}),
+          type: 'regular',
+          component: comp,
+          status: 'C',
+        });
+      }
+    }
+  }
+
+  if (effectiveTarget === 'all') {
+    for (const s of daySessions) {
+      if (matchedIds.has(s.id)) continue;
+      if (s.status === 'C') continue;
+      if (!overwrite && s.status !== 'U') continue;
+      toUpdate.push(s);
+    }
+  }
+
+  const tasksToComplete: CalItem[] = [];
+  const tasksToSkip: CalItem[] = [];
+  if (markTasksCompleted || includeTasks) {
+    const dayTasks = calItems.filter(
+      (item) =>
+        item.kind === 'task' &&
+        (!semId || !item.semId || item.semId === semId) &&
+        !isCalItemSkippedOnDate(item, dateIso) &&
+        ((!item.isTemplate && (normalizeLocalDateKey(item.date) || item.date) === dateIso) ||
+          (Boolean(item.isTemplate) && item.day === dayIdx))
+    );
+    for (const t of dayTasks) {
+      const done = isCalItemDoneOnDate(t, dateIso);
+      if (markTasksCompleted) {
+        if (!done) tasksToComplete.push(t);
+      } else if (includeTasks) {
+        if (!overwrite && done) continue;
+        tasksToSkip.push(t);
+      }
+    }
+  }
+
+  return { toUpdate, toCreate, tasksToComplete, tasksToSkip };
+}
+
+export function isSkippedRegularSession(s?: Pick<Session, 'note'> | null): boolean {
+  return Boolean(s && s.note === SKIPPED_REGULAR_SESSION_NOTE);
+}
+
+/**
+ * Finds persisted class sessions and non-template holidays belonging to a semester
+ * that fall outside a proposed `[startDate, endDate]` window.
+ * NEVER includes Tasks (`kind === 'task'`).
+ */
+export function findOutOfRangeRecords(
+  sessions: Session[],
+  calItems: CalItem[],
+  semId: string,
+  window: Pick<Semester, 'startDate' | 'endDate'>
+): {
+  outOfRangeSessions: Session[];
+  markedOutOfRangeCount: number;
+  outOfRangeHolidays: CalItem[];
+} {
+  if (!window.startDate && !window.endDate) {
+    return { outOfRangeSessions: [], markedOutOfRangeCount: 0, outOfRangeHolidays: [] };
+  }
+  const outOfRangeSessions = sessions.filter((s) => {
+    if (s.semId !== semId) return false;
+    const dateKey = normalizeLocalDateKey(s.date) || s.date;
+    return !isWithinSemester(dateKey, window);
+  });
+  const markedOutOfRangeCount = outOfRangeSessions.filter(
+    (s) => !isSkippedRegularSession(s) && (s.status !== 'U' || s.type === 'extra')
+  ).length;
+  const outOfRangeHolidays = calItems.filter((c) => {
+    if (c.semId !== semId || c.kind !== 'holiday' || c.isTemplate || !c.date) return false;
+    const dateKey = normalizeLocalDateKey(c.date) || c.date;
+    return !isWithinSemester(dateKey, window);
+  });
+  return { outOfRangeSessions, markedOutOfRangeCount, outOfRangeHolidays };
 }
 
 export function addDays(date: Date, delta: number): Date {
@@ -324,9 +921,130 @@ export function subjectBaseCounts(subject: Subject): { baseA: number; baseT: num
   };
 }
 
-export function computeSubjectStats(subject: Subject, sessions: Session[]): SubjectStats {
+/**
+ * Normalizes any Date, Firestore Timestamp, ISO datetime string, epoch ms,
+ * or YYYY-MM-DD key into a strict local calendar date key (YYYY-MM-DD).
+ * Never uses UTC conversion on YYYY-MM-DD strings.
+ */
+export function normalizeLocalDateKey(val: unknown): string | null {
+  return toLocalDateFromUnknown(val);
+}
+
+/**
+ * Groups sessions by normalized local YYYY-MM-DD date key, accumulating
+ * every session on the same date into an array (never overwriting keys).
+ */
+export function groupSessionsByDate(sessions: Session[]): Map<string, Session[]> {
+  const byDate = new Map<string, Session[]>();
+  for (const s of sessions) {
+    const key = normalizeLocalDateKey(s.date) || s.date;
+    const arr = byDate.get(key);
+    if (arr) {
+      arr.push(s);
+    } else {
+      byDate.set(key, [s]);
+    }
+  }
+  return byDate;
+}
+
+/**
+ * Matches a scheduled slot on a specific date to a persisted Session record.
+ * Checks canonical ID (`reg_{subjectId}_{date}_{HHMM}`) first, then falls back
+ * to an unmatched regular session with matching `(subjectId, date, timeSlot)`.
+ */
+export function matchSessionToSlot(
+  subjectId: string,
+  dateIso: string,
+  slot: Pick<ScheduleSlot, 'startTime'>,
+  daySessions: Session[],
+  matchedIds: Set<string>
+): Session | undefined {
+  const regKey = buildRegularSessionKey(subjectId, dateIso, slot.startTime);
+  const byId = daySessions.find((s) => s.id === regKey && !matchedIds.has(s.id));
+  if (byId) {
+    matchedIds.add(byId.id);
+    return byId;
+  }
+  const byFields = daySessions.find(
+    (s) =>
+      !matchedIds.has(s.id) &&
+      s.subjectId === subjectId &&
+      s.type === 'regular' &&
+      s.timeSlot === slot.startTime
+  );
+  if (byFields) {
+    matchedIds.add(byFields.id);
+    return byFields;
+  }
+  return undefined;
+}
+
+/**
+ * Deduplicates sessions so a regular session logged under a non-canonical ID
+ * does not double-count alongside a canonical `reg_` session for the same slot.
+ * Enforces an optional local YYYY-MM-DD `upToDate` cutoff (defaults to today)
+ * and optional `semester` window boundary.
+ */
+export function filterEffectiveSessions(
+  sessions: Session[],
+  upToDate?: string,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): Session[] {
+  const cutoff = upToDate ?? toIsoDate(new Date());
+  const seenIds = new Set<string>();
+  const seenCanonicalRegular = new Map<string, Session>();
+  const out: Session[] = [];
+
+  for (const s of sessions) {
+    if (seenIds.has(s.id)) continue;
+    seenIds.add(s.id);
+    if (isSkippedRegularSession(s)) continue;
+    const dateKey = normalizeLocalDateKey(s.date) || s.date;
+    if (cutoff && dateKey > cutoff) continue;
+    if (semester && !isWithinSemester(dateKey, semester)) continue;
+
+    if (s.type === 'regular') {
+      const regKey = buildRegularSessionKey(s.subjectId, dateKey, s.timeSlot);
+      const isCanonical = s.id === regKey;
+      // Include endTime so distinct regular sessions sharing subjectId+date+timeSlot+component
+      // with different durations are NEVER collapsed into one row.
+      const canonKey = `${s.subjectId}|${dateKey}|${s.timeSlot}|${s.endTime || ''}|${s.component || 'class'}`;
+      const existing = seenCanonicalRegular.get(canonKey);
+      if (existing) {
+        const existingIsCanonical = existing.id === regKey;
+        if (isCanonical || existingIsCanonical) {
+          // Always prefer canonical `reg_` record so explicit resets back to Pending ('U')
+          // are never masked by a stale non-canonical duplicate.
+          if (isCanonical && !existingIsCanonical) {
+            const idx = out.indexOf(existing);
+            if (idx >= 0) out[idx] = s;
+            seenCanonicalRegular.set(canonKey, s);
+          }
+          continue;
+        }
+      } else {
+        seenCanonicalRegular.set(canonKey, s);
+      }
+    }
+
+    out.push(s);
+  }
+  return out;
+}
+
+export function computeSubjectStats(
+  subject: Subject,
+  sessions: Session[],
+  upToDate?: string,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): SubjectStats {
   const { baseA, baseT } = subjectBaseCounts(subject);
-  const subSessions = sessions.filter((s) => s.subjectId === subject.id);
+  const subSessions = filterEffectiveSessions(
+    sessions.filter((s) => s.subjectId === subject.id),
+    upToDate,
+    semester
+  );
   let pCount = 0;
   let aCount = 0;
   let cCount = 0;
@@ -362,16 +1080,103 @@ export function computeSubjectStats(subject: Subject, sessions: Session[]): Subj
   };
 }
 
+export interface DashboardBreakdownRow {
+  key: string;
+  subject: Subject;
+  stats: SubjectStats;
+  component: 'class' | 'lab' | 'combined';
+  badge?: 'CLASS' | 'LAB';
+}
+
+/**
+ * Partitions Dashboard breakdown rows into `TODAY` vs `OTHER`:
+ * - When `subject.separateOnDashboard` is ON and the subject has both Class & Lab,
+ *   evaluates `Class` and `Lab` independently against today's sessions.
+ * - When OFF (Combined mode), emits a single combined row placed in `TODAY` if
+ *   either Class or Lab has a session today.
+ * Guarantees `todaysRows.length` / `otherRows.length` always match visible rows 1:1.
+ */
+export function partitionDashboardSubjectRows(
+  subjects: Subject[],
+  sessions: Session[],
+  todaysClasses: { subjectId: string; component?: SubjectComponent }[],
+  todayIso: string,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
+): { todaysRows: DashboardBreakdownRow[]; otherRows: DashboardBreakdownRow[] } {
+  const todayCompsBySubj = new Map<string, Set<SubjectComponent>>();
+  for (const row of todaysClasses) {
+    const comp: SubjectComponent = row.component === 'lab' ? 'lab' : 'class';
+    const set = todayCompsBySubj.get(row.subjectId) ?? new Set<SubjectComponent>();
+    set.add(comp);
+    todayCompsBySubj.set(row.subjectId, set);
+  }
+
+  const todaysRows: DashboardBreakdownRow[] = [];
+  const otherRows: DashboardBreakdownRow[] = [];
+
+  for (const subject of subjects) {
+    const todayComps = todayCompsBySubj.get(subject.id);
+    if (subject.separateOnDashboard && subjectHasBothComponents(subject, sessions)) {
+      const classStats = computeSubjectStatsByComponent(subject, sessions, 'class', todayIso, semester);
+      const labStats = computeSubjectStatsByComponent(subject, sessions, 'lab', todayIso, semester);
+      const classRow: DashboardBreakdownRow = {
+        key: `${subject.id}_class`,
+        subject,
+        stats: classStats,
+        component: 'class',
+        badge: 'CLASS',
+      };
+      const labRow: DashboardBreakdownRow = {
+        key: `${subject.id}_lab`,
+        subject,
+        stats: labStats,
+        component: 'lab',
+        badge: 'LAB',
+      };
+      if (todayComps?.has('class')) todaysRows.push(classRow);
+      else otherRows.push(classRow);
+      if (todayComps?.has('lab')) todaysRows.push(labRow);
+      else otherRows.push(labRow);
+    } else {
+      const stats = computeSubjectStats(subject, sessions, todayIso, semester);
+      const combinedRow: DashboardBreakdownRow = {
+        key: subject.id,
+        subject,
+        stats,
+        component: 'combined',
+      };
+      if (todayComps && todayComps.size > 0) todaysRows.push(combinedRow);
+      else otherRows.push(combinedRow);
+    }
+  }
+
+  const sortByUrgency = (a: DashboardBreakdownRow, b: DashboardBreakdownRow) => {
+    const aGap = a.stats.hasData ? a.stats.percentage - a.stats.target : 999;
+    const bGap = b.stats.hasData ? b.stats.percentage - b.stats.target : 999;
+    if (aGap !== bGap) return aGap - bGap;
+    const nameCmp = a.subject.name.localeCompare(b.subject.name);
+    if (nameCmp !== 0) return nameCmp;
+    return a.component.localeCompare(b.component);
+  };
+
+  return {
+    todaysRows: todaysRows.sort(sortByUrgency),
+    otherRows: otherRows.sort(sortByUrgency),
+  };
+}
+
 export function computeOverallStats(
   subjects: Subject[],
   sessions: Session[],
-  defaultTarget = 75
+  defaultTarget = 75,
+  upToDate?: string,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
 ) {
   let attended = 0;
   let total = 0;
   let cancelled = 0;
   for (const subj of subjects) {
-    const st = computeSubjectStats(subj, sessions);
+    const st = computeSubjectStats(subj, sessions, upToDate, semester);
     attended += st.attended;
     total += st.total;
     cancelled += st.cancelled;
@@ -447,23 +1252,483 @@ export function toLocalDateFromUnknown(val: unknown): string | null {
 }
 
 /**
- * Builds an aligned 7-column (Mon..Sun) x weeksCount heatmap ending on this week's Sunday:
- * - future: iso > today (never colored as missed/complete; only reflects explicit future holiday if marked)
- * - before: iso < semesterStartDate with no explicit logs/tasks/holidays (never retroactively mutated)
- * - holiday (light blue): explicit holiday marked for that exact date
- * - complete (green): all scheduled items updated for that exact day, OR nothing scheduled on a tracked non-holiday day
- * - partial (yellow): some scheduled items updated, some pending
- * - missed (red): scheduled items exist and none are updated
+ * Computes each subject's earliest active local YYYY-MM-DD date from
+ * `createdAt` or earliest regular session (never a one-off extra class),
+ * clamped to `<= todayIso`.
+ */
+export function computeSubjectStartDates(
+  subjects: Subject[],
+  sessions: Session[],
+  todayIso: string,
+  semesterWindow?: Pick<Semester, 'startDate' | 'endDate'> | null
+): Map<string, string> {
+  const earliestRegularSessBySubj = new Map<string, string>();
+  for (const s of sessions) {
+    if (s.type !== 'regular') continue;
+    const dateKey = normalizeLocalDateKey(s.date) || s.date;
+    const prev = earliestRegularSessBySubj.get(s.subjectId);
+    if (!prev || dateKey < prev) earliestRegularSessBySubj.set(s.subjectId, dateKey);
+  }
+  const explicitSemStart = normalizeLocalDateKey(semesterWindow?.startDate);
+  const map = new Map<string, string>();
+  for (const subj of subjects) {
+    const { baseT } = subjectBaseCounts(subj);
+    const hasPriorBaseline = baseT > 0;
+    const createdIso = toLocalDateFromUnknown(subj.createdAt);
+    const firstRegIso = earliestRegularSessBySubj.get(subj.id);
+    let start: string;
+    if (explicitSemStart && !hasPriorBaseline) {
+      start = explicitSemStart;
+      if (firstRegIso && firstRegIso < start) start = firstRegIso;
+    } else {
+      start = createdIso || firstRegIso || todayIso;
+      if (firstRegIso && firstRegIso < start) start = firstRegIso;
+    }
+    if (start > todayIso) start = todayIso;
+    map.set(subj.id, start);
+  }
+  return map;
+}
+
+/**
+ * Resolves the effective start date for a semester in local YYYY-MM-DD:
+ * considers explicit `semesterWindow.startDate`, `semesterCreatedAt`,
+ * earliest regular session, and earliest date-specific calendar item,
+ * clamped to `<= todayIso`.
+ */
+export function resolveSemesterStartDate(
+  semesterCreatedAt: unknown,
+  sessions: Session[],
+  calItems: CalItem[],
+  todayIso: string,
+  semesterWindow?: Pick<Semester, 'startDate' | 'endDate'> | null
+): string {
+  const semCreatedIso = toLocalDateFromUnknown(semesterCreatedAt);
+  const explicitStart = normalizeLocalDateKey(semesterWindow?.startDate);
+  let semesterStartDate = semCreatedIso || todayIso;
+  if (explicitStart && explicitStart < semesterStartDate) {
+    semesterStartDate = explicitStart;
+  }
+  for (const s of sessions) {
+    if (s.type !== 'regular') continue;
+    const dateKey = normalizeLocalDateKey(s.date) || s.date;
+    if (dateKey < semesterStartDate && dateKey <= todayIso) {
+      semesterStartDate = dateKey;
+    }
+  }
+  for (const c of calItems) {
+    if (!c.isTemplate && c.date) {
+      const dateKey = normalizeLocalDateKey(c.date) || c.date;
+      if (dateKey < semesterStartDate && dateKey <= todayIso) {
+        semesterStartDate = dateKey;
+      }
+    }
+  }
+  if (semesterStartDate > todayIso) semesterStartDate = todayIso;
+  return semesterStartDate;
+}
+
+/**
+ * Hybrid Virtual Projection: unifies persisted Firestore sessions with
+ * dynamically projected scheduled slots (`subject.schedule`) up to `todayIso`.
  *
- * Recurring template tasks' single `done` boolean applies ONLY to today (never retroactively flips past weeks).
- * Recurring subject slots apply to past dates ONLY if that subject already existed on or before that date.
+ * - Real persisted sessions ALWAYS take precedence (never overwritten or dropped).
+ * - Unlogged scheduled slots on active non-holiday days within the semester window
+ *   (from `subjectStart` through `effectiveEnd <= todayIso`) are emitted as
+ *   virtual pending (`status: 'U'`, `isVirtual: true`) entries.
+ * - Duplicate matching via `matchSessionToSlot` prevents double-counting when a
+ *   regular session has a non-canonical Firestore document ID.
+ */
+export function projectSessionsForDateRange(
+  subjects: Subject[],
+  sessions: Session[],
+  options: ProjectSessionsOptions = {}
+): ProjectedSession[] {
+  const todayIso = options.todayIso || toIsoDate(new Date());
+  const calItems = options.calItems || [];
+  const semester = options.semester || null;
+  const includeVirtual = options.includeVirtual !== false;
+
+  const subjectIds = new Set(subjects.map((s) => s.id));
+  const scopedSessions = sessions.filter((s) => subjectIds.has(s.subjectId));
+  const sessByDate = groupSessionsByDate(scopedSessions);
+  const subjectStartById = computeSubjectStartDates(
+    subjects,
+    scopedSessions,
+    todayIso,
+    semester
+  );
+
+  const effectiveEndRaw = options.endDate || todayIso;
+  const effectiveEnd = effectiveEndRaw > todayIso ? todayIso : effectiveEndRaw;
+
+  const projected: ProjectedSession[] = [];
+  const consumedSessionIds = new Set<string>();
+
+  // 1. Always keep every real persisted (non-skipped) session within semester window & up to effectiveEnd.
+  const effectiveReal = filterEffectiveSessions(scopedSessions, effectiveEnd, semester);
+  for (const s of effectiveReal) {
+    const dateKey = normalizeLocalDateKey(s.date) || s.date;
+    if (options.startDate && dateKey < options.startDate) continue;
+    projected.push({ ...s, date: dateKey, isVirtual: false });
+    consumedSessionIds.add(s.id);
+  }
+  for (const s of scopedSessions) {
+    if (isSkippedRegularSession(s)) consumedSessionIds.add(s.id);
+  }
+
+  if (!includeVirtual || subjects.length === 0) {
+    return projected.sort((a, b) =>
+      a.date === b.date ? b.timeSlot.localeCompare(a.timeSlot) : b.date.localeCompare(a.date)
+    );
+  }
+
+  const explicitSemStart = normalizeLocalDateKey(semester?.startDate);
+  // 2. Determine earliest projection start across the subjects in scope
+  let minStart = options.startDate || '';
+  if (!minStart) {
+    for (const subj of subjects) {
+      if (!subj.schedule || subj.schedule.length === 0) continue;
+      const st = subjectStartById.get(subj.id) || todayIso;
+      if (!minStart || st < minStart) minStart = st;
+    }
+  }
+  if (!minStart) minStart = explicitSemStart || todayIso;
+  if (explicitSemStart && minStart < explicitSemStart && !options.startDate) {
+    minStart = explicitSemStart;
+  }
+  if (minStart > effectiveEnd) {
+    return projected.sort((a, b) =>
+      a.date === b.date ? b.timeSlot.localeCompare(a.timeSlot) : b.date.localeCompare(a.date)
+    );
+  }
+
+  // 3. Walk local calendar days from minStart..effectiveEnd (inclusive, strictly <= todayIso)
+  const startDateObj = parseIsoDate(minStart);
+  const endDateObj = parseIsoDate(effectiveEnd);
+  for (
+    let cursor = new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate());
+    cursor <= endDateObj;
+    cursor = addDays(cursor, 1)
+  ) {
+    const iso = toIsoDate(cursor);
+    if (iso > todayIso) break;
+    if (!isWithinSemester(iso, semester)) continue;
+    const dayIdx = toMonDayIndex(cursor);
+    if (isDateOrDayHoliday(calItems, iso, dayIdx)) continue;
+
+    const daySessions = sessByDate.get(iso) ?? [];
+    const matchedIds = new Set<string>();
+
+    for (const subj of subjects) {
+      const subjStart = subjectStartById.get(subj.id) || todayIso;
+      const appliesToDate = iso === todayIso || iso >= subjStart;
+      if (!appliesToDate) continue;
+      const defaultComp: SubjectComponent = getSubjectComponents(subj, scopedSessions)[0] || 'class';
+      const slots = (subj.schedule || []).filter((sl) => sl.day === dayIdx);
+      for (const sl of slots) {
+        if (!isWithinSlotRange(iso, sl, semester, subj)) continue;
+        const match = matchSessionToSlot(subj.id, iso, sl, daySessions, matchedIds);
+        if (match) continue;
+        const regKey = buildRegularSessionKey(subj.id, iso, sl.startTime);
+        if (consumedSessionIds.has(regKey)) continue;
+        const slotComp: SubjectComponent =
+          sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultComp;
+        projected.push({
+          id: regKey,
+          ownerId: subj.ownerId,
+          semId: subj.semId,
+          subjectId: subj.id,
+          date: iso,
+          day: dayIdx,
+          timeSlot: sl.startTime,
+          ...(sl.endTime ? { endTime: sl.endTime } : {}),
+          ...(sl.room ? { room: sl.room } : {}),
+          type: 'regular',
+          component: slotComp,
+          status: 'U',
+          isVirtual: true,
+          slotStartTime: sl.startTime,
+          slotEndTime: sl.endTime,
+          slotRoom: sl.room,
+        });
+      }
+    }
+  }
+
+  return projected.sort((a, b) =>
+    a.date === b.date ? b.timeSlot.localeCompare(a.timeSlot) : b.date.localeCompare(a.date)
+  );
+}
+
+interface DayAggregationContext {
+  subjects: Subject[];
+  sessByDate: Map<string, Session[]>;
+  calItems: CalItem[];
+  holidayDates: Set<string>;
+  workingDayOverrides: Set<string>;
+  holidayDays: Set<number>;
+  subjectStartById: Map<string, string>;
+  semesterStartDate: string;
+  todayIso: string;
+  semesterWindow?: Pick<Semester, 'startDate' | 'endDate'> | null;
+}
+
+function createDayAggregationContext(
+  subjects: Subject[],
+  sessions: Session[],
+  calItems: CalItem[],
+  semesterCreatedAt?: unknown,
+  semesterWindow?: Pick<Semester, 'startDate' | 'endDate'> | null,
+  todayOverride?: Date
+): DayAggregationContext {
+  const today = todayOverride || new Date();
+  const todayIso = toIsoDate(today);
+  const holidayDates = new Set(
+    calItems
+      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle !== WORKING_DAY_OVERRIDE_SUBTITLE)
+      .map((c) => normalizeLocalDateKey(c.date) || (c.date as string))
+  );
+  const workingDayOverrides = new Set(
+    calItems
+      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle === WORKING_DAY_OVERRIDE_SUBTITLE)
+      .map((c) => normalizeLocalDateKey(c.date) || (c.date as string))
+  );
+  const holidayDays = new Set(
+    calItems.filter((c) => c.kind === 'holiday' && c.isTemplate).map((c) => c.day)
+  );
+
+  const sessByDate = groupSessionsByDate(sessions);
+  const subjectStartById = computeSubjectStartDates(
+    subjects,
+    sessions,
+    todayIso,
+    semesterWindow
+  );
+  const semesterStartDate = resolveSemesterStartDate(
+    semesterCreatedAt,
+    sessions,
+    calItems,
+    todayIso,
+    semesterWindow
+  );
+
+  return {
+    subjects,
+    sessByDate,
+    calItems,
+    holidayDates,
+    workingDayOverrides,
+    holidayDays,
+    subjectStartById,
+    semesterStartDate,
+    todayIso,
+    semesterWindow,
+  };
+}
+
+/**
+ * Single shared per-date aggregator used by all heatmap builders.
+ * - Accumulates ALL scheduled slots and persisted sessions for the same date (never overwrites).
+ * - Uses `matchSessionToSlot` so non-canonical regular session IDs never double-count.
+ * - Respects semester window, working-day overrides, weekly holiday templates, and today cutoff.
+ */
+function buildHeatmapCellForDate(
+  d: Date,
+  ctx: DayAggregationContext,
+  options: { emptyState: 'complete' | 'free'; respectSemesterWindow: boolean }
+): HeatmapCell {
+  const iso = toIsoDate(d);
+  const dayIdx = toMonDayIndex(d);
+  const isToday = iso === ctx.todayIso;
+  const isFuture = iso > ctx.todayIso;
+  const isHoliday =
+    !ctx.workingDayOverrides.has(iso) &&
+    (ctx.holidayDates.has(iso) ||
+      (ctx.holidayDays.has(dayIdx) && (isFuture || iso >= ctx.semesterStartDate)));
+
+  if (isFuture) {
+    return {
+      date: iso,
+      dayNum: d.getDate(),
+      label: formatDayDateLabel(iso),
+      state: isHoliday ? 'holiday' : 'future',
+      isHoliday,
+      isToday: false,
+      isFuture: true,
+      totalExpected: 0,
+      updatedCount: 0,
+      pendingClasses: 0,
+      p: 0,
+      a: 0,
+      c: 0,
+      tasksDone: 0,
+      tasksTotal: 0,
+      labsCount: 0,
+    };
+  }
+
+  const daySessions = (ctx.sessByDate.get(iso) ?? []).filter((s) => !isSkippedRegularSession(s));
+  let p = 0;
+  let a = 0;
+  let c = 0;
+  for (const s of daySessions) {
+    if (s.status === 'P') p++;
+    else if (s.status === 'A') a++;
+    else if (s.status === 'C') c++;
+  }
+
+  const dateSpecificTasks = ctx.calItems.filter(
+    (item) =>
+      item.kind === 'task' &&
+      !item.isTemplate &&
+      !isCalItemSkippedOnDate(item, iso) &&
+      (normalizeLocalDateKey(item.date) || item.date) === iso
+  );
+  const templateTasksToday = isToday
+    ? ctx.calItems.filter(
+        (item) =>
+          item.kind === 'task' &&
+          item.isTemplate &&
+          item.day === dayIdx &&
+          !isCalItemSkippedOnDate(item, iso)
+      )
+    : [];
+  const tasks = [...dateSpecificTasks, ...templateTasksToday];
+  const tasksTotal = tasks.length;
+  const tasksDone = tasks.filter((t) => isCalItemDoneOnDate(t, iso)).length;
+
+  const inSemesterWindow = options.respectSemesterWindow
+    ? isWithinSemester(iso, ctx.semesterWindow)
+    : true;
+
+  // Outside semester window: never show classes, sessions, or holidays.
+  // Tasks remain preserved and visible if any exist on this date.
+  if (!inSemesterWindow) {
+    const hasTasks = tasksTotal > 0;
+    return {
+      date: iso,
+      dayNum: d.getDate(),
+      label: formatDayDateLabel(iso),
+      state: hasTasks
+        ? tasksDone >= tasksTotal
+          ? 'complete'
+          : tasksDone > 0
+          ? 'partial'
+          : 'missed'
+        : 'outside',
+      isHoliday: false,
+      isToday,
+      isFuture: false,
+      totalExpected: tasksTotal,
+      updatedCount: tasksDone,
+      pendingClasses: 0,
+      p: 0,
+      a: 0,
+      c: 0,
+      tasksDone,
+      tasksTotal,
+      labsCount: 0,
+    };
+  }
+
+  const labsCount = ctx.calItems.filter(
+    (item) =>
+      item.kind === 'lab' &&
+      !isCalItemSkippedOnDate(item, iso) &&
+      ((!item.isTemplate && (normalizeLocalDateKey(item.date) || item.date) === iso) ||
+        (isToday && item.isTemplate && item.day === dayIdx))
+  ).length;
+
+  const matchedSessionIds = new Set<string>();
+  let regExpected = 0;
+  let regUpdated = 0;
+  if (!isHoliday) {
+    const allDayRaw = ctx.sessByDate.get(iso) ?? [];
+    for (const subj of ctx.subjects) {
+      const slots = (subj.schedule || []).filter((sl) => sl.day === dayIdx);
+      if (slots.length === 0) continue;
+      const subjStart = ctx.subjectStartById.get(subj.id) || ctx.todayIso;
+      for (const sl of slots) {
+        if (!isWithinSlotRange(iso, sl, ctx.semesterWindow, subj)) continue;
+        const rawMatch = matchSessionToSlot(subj.id, iso, sl, allDayRaw, matchedSessionIds);
+        if (rawMatch && isSkippedRegularSession(rawMatch)) continue;
+        const appliesToDate =
+          inSemesterWindow && (isToday || Boolean(rawMatch) || iso >= subjStart);
+        if (!appliesToDate) continue;
+        regExpected++;
+        if (rawMatch && rawMatch.status !== 'U') regUpdated++;
+      }
+    }
+  }
+
+  // On holidays, suppress unlogged virtual regular slots, but DO count explicitly logged sessions (P/A/C or extra)
+  const explicitHolidaySessions = isHoliday
+    ? daySessions.filter((s) => s.status !== 'U' || s.type === 'extra')
+    : [];
+  const explicitHolidayDone = explicitHolidaySessions.filter((s) => s.status !== 'U').length;
+  const extraSessions = isHoliday
+    ? explicitHolidaySessions
+    : daySessions.filter((s) => !matchedSessionIds.has(s.id));
+  const extraUpdated = isHoliday
+    ? explicitHolidayDone
+    : extraSessions.filter((s) => s.status !== 'U').length;
+  const pendingClasses =
+    Math.max(0, regExpected - regUpdated) + Math.max(0, extraSessions.length - extraUpdated);
+  const totalExpected = regExpected + extraSessions.length + tasksTotal;
+  const updatedCount = regUpdated + extraUpdated + tasksDone;
+  const hasExplicitActivity = daySessions.length > 0 || dateSpecificTasks.length > 0 || isHoliday;
+
+  let state: HeatmapState;
+  if (isHoliday) {
+    if (totalExpected > 0 && updatedCount < totalExpected) {
+      state = updatedCount > 0 ? 'partial' : 'missed';
+    } else {
+      state = 'holiday';
+    }
+  } else if (!isToday && !hasExplicitActivity && iso < ctx.semesterStartDate) {
+    state = 'before';
+  } else if (totalExpected === 0) {
+    state = options.emptyState;
+  } else if (updatedCount >= totalExpected) {
+    state = 'complete';
+  } else if (updatedCount > 0) {
+    state = 'partial';
+  } else {
+    state = 'missed';
+  }
+
+  return {
+    date: iso,
+    dayNum: d.getDate(),
+    label: formatDayDateLabel(iso),
+    state,
+    isHoliday,
+    isToday,
+    isFuture: false,
+    totalExpected,
+    updatedCount,
+    pendingClasses,
+    p,
+    a,
+    c,
+    tasksDone,
+    tasksTotal,
+    labsCount,
+  };
+}
+
+/**
+ * Builds an aligned 7-column (Mon..Sun) x weeksCount heatmap strictly up to today.
+ * Shares exact per-date aggregation logic with `buildYearlyHeatmap`.
  */
 export function buildStatusHeatmap(
   subjects: Subject[],
   sessions: Session[],
   calItems: CalItem[],
   semesterCreatedAt?: unknown,
-  weeksCount = 12
+  weeksCount = 12,
+  semesterWindow?: Pick<Semester, 'startDate' | 'endDate'> | null
 ): {
   cells: HeatmapCell[];
   weeks: HeatmapCell[][];
@@ -474,66 +1739,19 @@ export function buildStatusHeatmap(
   streak: number;
 } {
   const today = new Date();
-  const todayIso = toIsoDate(today);
   const todayIdx = toMonDayIndex(today);
-  // Align end of grid to this week's Sunday so rows are strictly Mon..Sun (GitHub-style)
   const thisMonday = addDays(today, -todayIdx);
   const startDate = addDays(thisMonday, -(weeksCount - 1) * 7);
   const totalDays = weeksCount * 7;
 
-  const holidayDates = new Set(
-    calItems
-      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle !== WORKING_DAY_OVERRIDE_SUBTITLE)
-      .map((c) => c.date as string)
+  const ctx = createDayAggregationContext(
+    subjects,
+    sessions,
+    calItems,
+    semesterCreatedAt,
+    semesterWindow,
+    today
   );
-  const workingDayOverrides = new Set(
-    calItems
-      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle === WORKING_DAY_OVERRIDE_SUBTITLE)
-      .map((c) => c.date as string)
-  );
-  const holidayDays = new Set(
-    calItems.filter((c) => c.kind === 'holiday' && c.isTemplate).map((c) => c.day)
-  );
-
-  const sessByDate = new Map<string, Session[]>();
-  const earliestRegularSessBySubj = new Map<string, string>();
-  let earliestRegularDate: string | null = null;
-
-  for (const s of sessions) {
-    const arr = sessByDate.get(s.date) ?? [];
-    arr.push(s);
-    sessByDate.set(s.date, arr);
-
-    if (s.type === 'regular') {
-      const prevSubjMin = earliestRegularSessBySubj.get(s.subjectId);
-      if (!prevSubjMin || s.date < prevSubjMin) earliestRegularSessBySubj.set(s.subjectId, s.date);
-      if (!earliestRegularDate || s.date < earliestRegularDate) earliestRegularDate = s.date;
-    }
-  }
-
-  // Track when each subject became active (earliest of createdAt local date or first regular session; defaults to today)
-  const subjectStartById = new Map<string, string>();
-  for (const subj of subjects) {
-    const createdIso = toLocalDateFromUnknown(subj.createdAt);
-    const firstSessIso = earliestRegularSessBySubj.get(subj.id);
-    let start = createdIso || firstSessIso || todayIso;
-    if (firstSessIso && firstSessIso < start) start = firstSessIso;
-    if (start > todayIso) start = todayIso;
-    subjectStartById.set(subj.id, start);
-  }
-
-  // Semester start date (derived from regular sessions only so one-off extra classes never retroactively activate weekly holiday templates)
-  const semCreatedIso = toLocalDateFromUnknown(semesterCreatedAt);
-  let semesterStartDate = semCreatedIso || todayIso;
-  if (earliestRegularDate && earliestRegularDate < semesterStartDate) {
-    semesterStartDate = earliestRegularDate;
-  }
-  for (const c of calItems) {
-    if (!c.isTemplate && c.date && c.date < semesterStartDate && c.date <= todayIso) {
-      semesterStartDate = c.date;
-    }
-  }
-  if (semesterStartDate > todayIso) semesterStartDate = todayIso;
 
   const cells: HeatmapCell[] = [];
   const weeks: HeatmapCell[][] = [];
@@ -543,163 +1761,40 @@ export function buildStatusHeatmap(
   for (let i = 0; i < totalDays; i++) {
     const d = addDays(startDate, i);
     const iso = toIsoDate(d);
+    if (iso > ctx.todayIso) break; // Strictly stop at today
     const dayIdx = toMonDayIndex(d);
     const weekIdx = Math.floor(i / 7);
-    const isToday = iso === todayIso;
-    const isFuture = iso > todayIso;
-    const isHoliday =
-      !workingDayOverrides.has(iso) &&
-      (holidayDates.has(iso) || (holidayDays.has(dayIdx) && (isFuture || iso >= semesterStartDate)));
 
-    if (dayIdx === 0) {
-      weeks.push([]);
-      const mKey = `${d.getFullYear()}-${d.getMonth()}`;
-      if (mKey !== lastMonthKey) {
-        monthLabels.push({
-          weekIdx,
-          label: d.toLocaleDateString('en-US', { month: 'short' }),
-        });
-        lastMonthKey = mKey;
-      }
-    }
-
-    let cell: HeatmapCell;
-
-    // Future dates are NEVER evaluated as missed/partial/complete
-    if (isFuture) {
-      cell = {
-        date: iso,
-        dayNum: d.getDate(),
-        label: formatDayDateLabel(iso),
-        state: isHoliday ? 'holiday' : 'future',
-        isHoliday,
-        isToday: false,
-        isFuture: true,
-        totalExpected: 0,
-        updatedCount: 0,
-        pendingClasses: 0,
-        p: 0,
-        a: 0,
-        c: 0,
-        tasksDone: 0,
-        tasksTotal: 0,
-        labsCount: 0,
-      };
-    } else {
-      const daySessions = sessByDate.get(iso) ?? [];
-      let p = 0;
-      let a = 0;
-      let c = 0;
-      for (const s of daySessions) {
-        if (s.status === 'P') p++;
-        else if (s.status === 'A') a++;
-        else if (s.status === 'C') c++;
-      }
-
-      // Only count date-specific tasks on past dates; include recurring template tasks ONLY on today
-      const dateSpecificTasks = calItems.filter(
-        (item) => item.kind === 'task' && !item.isTemplate && item.date === iso
-      );
-      const templateTasksToday = isToday
-        ? calItems.filter(
-            (item) =>
-              item.kind === 'task' &&
-              item.isTemplate &&
-              item.day === dayIdx &&
-              !isCalItemSkippedOnDate(item, iso)
-          )
-        : [];
-      const tasks = [...dateSpecificTasks, ...templateTasksToday];
-      const tasksTotal = tasks.length;
-      const tasksDone = tasks.filter((t) => isCalItemDoneOnDate(t, iso)).length;
-
-      // Count expected regular slots ONLY if today OR subject already existed on or before iso (or has a session logged on iso)
-      const regKeys = new Set<string>();
-      let regUpdated = 0;
-      for (const subj of subjects) {
-        const slots = (subj.schedule || []).filter((sl) => sl.day === dayIdx);
-        if (slots.length === 0) continue;
-        const subjStart = subjectStartById.get(subj.id) || todayIso;
-        for (const sl of slots) {
-          const key = buildRegularSessionKey(subj.id, iso, sl.startTime);
-          const match = daySessions.find((s) => s.id === key);
-          const appliesToDate = isToday || Boolean(match) || iso >= subjStart;
-          if (!appliesToDate) continue;
-          regKeys.add(key);
-          if (match && match.status !== 'U') regUpdated++;
+    if (dayIdx === 0 || weeks.length <= weekIdx) {
+      if (weeks.length <= weekIdx) weeks.push([]);
+      if (dayIdx === 0) {
+        const mKey = `${d.getFullYear()}-${d.getMonth()}`;
+        if (mKey !== lastMonthKey) {
+          monthLabels.push({
+            weekIdx,
+            label: d.toLocaleDateString('en-US', { month: 'short' }),
+          });
+          lastMonthKey = mKey;
         }
       }
-
-      const extraSessions = daySessions.filter((s) => !regKeys.has(s.id));
-      const extraUpdated = extraSessions.filter((s) => s.status !== 'U').length;
-
-      const totalExpected = regKeys.size + extraSessions.length + tasksTotal;
-      const updatedCount = regUpdated + extraUpdated + tasksDone;
-      const hasExplicitActivity = daySessions.length > 0 || dateSpecificTasks.length > 0 || isHoliday;
-
-      let state: HeatmapState;
-      if (isHoliday) {
-        state = 'holiday';
-      } else if (!isToday && !hasExplicitActivity && iso < semesterStartDate) {
-        state = 'before';
-      } else if (totalExpected === 0) {
-        state = 'complete';
-      } else if (updatedCount >= totalExpected) {
-        state = 'complete';
-      } else if (updatedCount > 0) {
-        state = 'partial';
-      } else {
-        state = 'missed';
-      }
-
-      const pendingClasses = Math.max(0, regKeys.size - regUpdated) + Math.max(0, extraSessions.length - extraUpdated);
-      const labsCount = calItems.filter(
-        (item) =>
-          item.kind === 'lab' &&
-          !isCalItemSkippedOnDate(item, iso) &&
-          ((!item.isTemplate && item.date === iso) || (isToday && item.isTemplate && item.day === dayIdx))
-      ).length;
-
-      cell = {
-        date: iso,
-        dayNum: d.getDate(),
-        label: formatDayDateLabel(iso),
-        state,
-        isHoliday,
-        isToday,
-        isFuture: false,
-        totalExpected,
-        updatedCount,
-        pendingClasses,
-        p,
-        a,
-        c,
-        tasksDone,
-        tasksTotal,
-        labsCount,
-      };
     }
 
+    const cell = buildHeatmapCellForDate(d, ctx, {
+      emptyState: 'complete',
+      respectSemesterWindow: Boolean(semesterWindow),
+    });
     cells.push(cell);
     weeks[weekIdx].push(cell);
   }
 
-  // Compute current streak (consecutive tracked complete/holiday days ending today or yesterday)
   let streak = 0;
-  const pastCells = cells.filter((c) => !c.isFuture).reverse();
+  const pastCells = [...cells].reverse();
   for (let i = 0; i < pastCells.length; i++) {
     const c = pastCells[i];
-    if (c.state === 'complete') {
-      streak++;
-    } else if (c.state === 'holiday') {
-      // Holidays keep streak alive without breaking it
-      continue;
-    } else if (i === 0 && c.isToday && (c.state === 'partial' || c.state === 'missed')) {
-      // Today still in progress doesn't kill yesterday's streak yet
-      continue;
-    } else {
-      break;
-    }
+    if (c.state === 'complete') streak++;
+    else if (c.state === 'holiday') continue;
+    else if (i === 0 && c.isToday && (c.state === 'partial' || c.state === 'missed')) continue;
+    else break;
   }
 
   return {
@@ -708,7 +1803,7 @@ export function buildStatusHeatmap(
     monthLabels,
     completeDays: cells.filter((cell) => cell.state === 'complete').length,
     holidayDays: cells.filter((cell) => cell.isHoliday && !cell.isFuture).length,
-    trackedDays: cells.filter((cell) => !cell.isFuture && cell.state !== 'before').length,
+    trackedDays: cells.filter((cell) => !cell.isFuture && cell.state !== 'before' && cell.state !== 'outside').length,
     streak,
   };
 }
@@ -722,7 +1817,7 @@ export interface HeatmapMonth {
 
 /**
  * Builds a LeetCode / GitHub-style split-month heatmap (separate block per month, 7 rows Mon..Sun).
- * Never retroactively colors dates before semesterCreatedAt and never colors future dates.
+ * Strictly omits dates after today and shares exact per-date aggregation with `buildYearlyHeatmap`.
  */
 export function buildMonthlySplitHeatmap(
   subjects: Subject[],
@@ -741,206 +1836,14 @@ export function buildMonthlySplitHeatmap(
   holidayDays: number;
 } {
   const today = new Date();
-  const todayIso = toIsoDate(today);
-  const holidayDates = new Set(
-    calItems
-      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle !== WORKING_DAY_OVERRIDE_SUBTITLE)
-      .map((c) => c.date as string)
+  const ctx = createDayAggregationContext(
+    subjects,
+    sessions,
+    calItems,
+    semesterCreatedAt,
+    semesterWindow,
+    today
   );
-  const workingDayOverrides = new Set(
-    calItems
-      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle === WORKING_DAY_OVERRIDE_SUBTITLE)
-      .map((c) => c.date as string)
-  );
-  const holidayDays = new Set(
-    calItems.filter((c) => c.kind === 'holiday' && c.isTemplate).map((c) => c.day)
-  );
-
-  const sessByDate = new Map<string, Session[]>();
-  const earliestRegularSessBySubj = new Map<string, string>();
-  let earliestRegularDate: string | null = null;
-
-  for (const s of sessions) {
-    const arr = sessByDate.get(s.date) ?? [];
-    arr.push(s);
-    sessByDate.set(s.date, arr);
-    if (s.type === 'regular') {
-      const prevMin = earliestRegularSessBySubj.get(s.subjectId);
-      if (!prevMin || s.date < prevMin) earliestRegularSessBySubj.set(s.subjectId, s.date);
-      if (!earliestRegularDate || s.date < earliestRegularDate) earliestRegularDate = s.date;
-    }
-  }
-
-  // Track when each subject became active using createdAt or earliest *regular* session (never a one-off extra class)
-  const subjectStartById = new Map<string, string>();
-  for (const subj of subjects) {
-    const createdIso = toLocalDateFromUnknown(subj.createdAt);
-    const firstRegIso = earliestRegularSessBySubj.get(subj.id);
-    let start = createdIso || firstRegIso || todayIso;
-    if (firstRegIso && firstRegIso < start) start = firstRegIso;
-    if (start > todayIso) start = todayIso;
-    subjectStartById.set(subj.id, start);
-  }
-
-  const semCreatedIso = toLocalDateFromUnknown(semesterCreatedAt);
-  let semesterStartDate = semCreatedIso || todayIso;
-  if (earliestRegularDate && earliestRegularDate < semesterStartDate) {
-    semesterStartDate = earliestRegularDate;
-  }
-  for (const c of calItems) {
-    if (!c.isTemplate && c.date && c.date < semesterStartDate && c.date <= todayIso) {
-      semesterStartDate = c.date;
-    }
-  }
-  if (semesterStartDate > todayIso) semesterStartDate = todayIso;
-
-  const makeCell = (d: Date): HeatmapCell => {
-    const iso = toIsoDate(d);
-    const dayIdx = toMonDayIndex(d);
-    const isToday = iso === todayIso;
-    const isFuture = iso > todayIso;
-    const isHoliday =
-      !workingDayOverrides.has(iso) &&
-      (holidayDates.has(iso) || (holidayDays.has(dayIdx) && (isFuture || iso >= semesterStartDate)));
-    const labsCount = calItems.filter(
-      (item) =>
-        item.kind === 'lab' &&
-        !isCalItemSkippedOnDate(item, iso) &&
-        ((!item.isTemplate && item.date === iso) || (isToday && item.isTemplate && item.day === dayIdx))
-    ).length;
-
-    if (isFuture) {
-      return {
-        date: iso,
-        dayNum: d.getDate(),
-        label: formatDayDateLabel(iso),
-        state: isHoliday ? 'holiday' : 'future',
-        isHoliday,
-        isToday: false,
-        isFuture: true,
-        totalExpected: 0,
-        updatedCount: 0,
-        pendingClasses: 0,
-        p: 0,
-        a: 0,
-        c: 0,
-        tasksDone: 0,
-        tasksTotal: 0,
-        labsCount,
-      };
-    }
-
-    const daySessions = sessByDate.get(iso) ?? [];
-    let p = 0;
-    let a = 0;
-    let c = 0;
-    for (const s of daySessions) {
-      if (s.status === 'P') p++;
-      else if (s.status === 'A') a++;
-      else if (s.status === 'C') c++;
-    }
-
-    const dateSpecificTasks = calItems.filter(
-      (item) => item.kind === 'task' && !item.isTemplate && item.date === iso
-    );
-    const templateTasksToday = isToday
-      ? calItems.filter(
-          (item) =>
-            item.kind === 'task' &&
-            item.isTemplate &&
-            item.day === dayIdx &&
-            !isCalItemSkippedOnDate(item, iso)
-        )
-      : [];
-    const tasks = [...dateSpecificTasks, ...templateTasksToday];
-    const tasksTotal = tasks.length;
-    const tasksDone = tasks.filter((t) => isCalItemDoneOnDate(t, iso)).length;
-
-    const hasLoggedPAC = daySessions.some(
-      (s) => s.status === 'P' || s.status === 'A' || s.status === 'C'
-    );
-    const inSemesterWindow = isWithinSemester(iso, semesterWindow);
-
-    if (!inSemesterWindow && !hasLoggedPAC) {
-      return {
-        date: iso,
-        dayNum: d.getDate(),
-        label: formatDayDateLabel(iso),
-        state: 'outside',
-        isHoliday: false,
-        isToday,
-        isFuture: false,
-        totalExpected: 0,
-        updatedCount: 0,
-        pendingClasses: 0,
-        p: 0,
-        a: 0,
-        c: 0,
-        tasksDone: 0,
-        tasksTotal: 0,
-        labsCount,
-      };
-    }
-
-    const regKeys = new Set<string>();
-    let regUpdated = 0;
-    for (const subj of subjects) {
-      const slots = (subj.schedule || []).filter((sl) => sl.day === dayIdx);
-      if (slots.length === 0) continue;
-      const subjStart = subjectStartById.get(subj.id) || todayIso;
-      for (const sl of slots) {
-        const key = buildRegularSessionKey(subj.id, iso, sl.startTime);
-        const match = daySessions.find((s) => s.id === key);
-        const appliesToDate = inSemesterWindow && (isToday || Boolean(match) || iso >= subjStart);
-        if (!appliesToDate) continue;
-        regKeys.add(key);
-        if (match && match.status !== 'U') regUpdated++;
-      }
-    }
-
-    const extraSessions = daySessions.filter((s) => !regKeys.has(s.id));
-    const extraUpdated = extraSessions.filter((s) => s.status !== 'U').length;
-    const pendingClasses = inSemesterWindow
-      ? Math.max(0, regKeys.size - regUpdated) + Math.max(0, extraSessions.length - extraUpdated)
-      : 0;
-    const totalExpected = regKeys.size + extraSessions.length + tasksTotal;
-    const updatedCount = regUpdated + extraUpdated + tasksDone;
-    const hasExplicitActivity = daySessions.length > 0 || dateSpecificTasks.length > 0 || isHoliday;
-
-    let state: HeatmapState;
-    if (isHoliday) {
-      state = 'holiday';
-    } else if (!isToday && !hasExplicitActivity && iso < semesterStartDate) {
-      state = 'before';
-    } else if (totalExpected === 0) {
-      state = 'free';
-    } else if (updatedCount >= totalExpected) {
-      state = 'complete';
-    } else if (updatedCount > 0) {
-      state = 'partial';
-    } else {
-      state = 'missed';
-    }
-
-    return {
-      date: iso,
-      dayNum: d.getDate(),
-      label: formatDayDateLabel(iso),
-      state,
-      isHoliday,
-      isToday,
-      isFuture: false,
-      totalExpected,
-      updatedCount,
-      pendingClasses,
-      p,
-      a,
-      c,
-      tasksDone,
-      tasksTotal,
-      labsCount,
-    };
-  };
 
   const months: HeatmapMonth[] = [];
   const allCells: HeatmapCell[] = [];
@@ -950,15 +1853,25 @@ export function buildMonthlySplitHeatmap(
     const year = first.getFullYear();
     const month = first.getMonth();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const startPad = toMonDayIndex(first); // 0=Mon..6=Sun
+    const startPad = toMonDayIndex(first);
 
     const weeks: (HeatmapCell | null)[][] = [];
     let currentWeek: (HeatmapCell | null)[] = Array.from({ length: startPad }, () => null);
+    let hasAnyDay = false;
 
     for (let day = 1; day <= daysInMonth; day++) {
-      const cell = makeCell(new Date(year, month, day));
-      allCells.push(cell);
-      currentWeek.push(cell);
+      const d = new Date(year, month, day);
+      if (toIsoDate(d) > ctx.todayIso) {
+        currentWeek.push(null);
+      } else {
+        const cell = buildHeatmapCellForDate(d, ctx, {
+          emptyState: 'free',
+          respectSemesterWindow: true,
+        });
+        allCells.push(cell);
+        currentWeek.push(cell);
+        hasAnyDay = true;
+      }
       if (currentWeek.length === 7) {
         weeks.push(currentWeek);
         currentWeek = [];
@@ -968,6 +1881,10 @@ export function buildMonthlySplitHeatmap(
       while (currentWeek.length < 7) currentWeek.push(null);
       weeks.push(currentWeek);
     }
+    while (weeks.length > 0 && weeks[weeks.length - 1].every((c) => c === null)) {
+      weeks.pop();
+    }
+    if (!hasAnyDay || weeks.length === 0) continue;
 
     months.push({
       key: `${year}-${String(month + 1).padStart(2, '0')}`,
@@ -978,7 +1895,7 @@ export function buildMonthlySplitHeatmap(
   }
 
   let streak = 0;
-  const pastCells = allCells.filter((c) => !c.isFuture).reverse();
+  const pastCells = [...allCells].reverse();
   for (let i = 0; i < pastCells.length; i++) {
     const c = pastCells[i];
     if (c.state === 'complete') streak++;
@@ -1001,10 +1918,10 @@ export function buildMonthlySplitHeatmap(
 export type HeatmapRangeMode = 'current' | number;
 
 /**
- * Builds a LeetCode-style full-year heatmap grid (53 uniform Mon..Sun week columns):
- * - 'current': rolling last 1 year ending on this week's Sunday (365+ days back from today)
- * - number (e.g. 2026, 2025): full calendar year Jan 1 – Dec 31 aligned Mon..Sun
- * Preserves all streak, backfill, free, holiday, lab, and regular-session-only start rules.
+ * Builds a LeetCode-style full-year heatmap grid (separate Mon..Sun month clusters).
+ * - 'current': rolling last 1 year strictly up to today
+ * - number (e.g. 2026, 2025): calendar year Jan 1 – Dec 31 capped strictly at today
+ * Shares exact per-date aggregation with `buildStatusHeatmap` and `buildMonthlySplitHeatmap`.
  */
 export function buildYearlyHeatmap(
   subjects: Subject[],
@@ -1026,7 +1943,15 @@ export function buildYearlyHeatmap(
   const today = new Date();
   const todayYear = today.getFullYear();
   const todayMonth = today.getMonth();
-  const todayIso = toIsoDate(today);
+
+  const ctx = createDayAggregationContext(
+    subjects,
+    sessions,
+    calItems,
+    semesterCreatedAt,
+    semesterWindow,
+    today
+  );
 
   // Determine available calendar years from semester, sessions, and non-template calItems
   const yearSet = new Set<number>([todayYear]);
@@ -1036,191 +1961,13 @@ export function buildYearlyHeatmap(
     if (Number.isInteger(yr) && yr >= 2020 && yr <= todayYear) yearSet.add(yr);
   };
   addYearFromIso(toLocalDateFromUnknown(semesterCreatedAt));
-  for (const s of sessions) addYearFromIso(s.date);
+  addYearFromIso(normalizeLocalDateKey(semesterWindow?.startDate));
+  for (const s of sessions) addYearFromIso(normalizeLocalDateKey(s.date) || s.date);
   for (const c of calItems) {
-    if (!c.isTemplate) addYearFromIso(c.date);
+    if (!c.isTemplate) addYearFromIso(normalizeLocalDateKey(c.date) || c.date);
   }
   const availableYears = Array.from(yearSet).sort((a, b) => b - a);
 
-  const holidayDates = new Set(
-    calItems
-      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle !== WORKING_DAY_OVERRIDE_SUBTITLE)
-      .map((c) => c.date as string)
-  );
-  const workingDayOverrides = new Set(
-    calItems
-      .filter((c) => c.kind === 'holiday' && !c.isTemplate && c.date && c.subtitle === WORKING_DAY_OVERRIDE_SUBTITLE)
-      .map((c) => c.date as string)
-  );
-  const holidayDays = new Set(
-    calItems.filter((c) => c.kind === 'holiday' && c.isTemplate).map((c) => c.day)
-  );
-
-  const sessByDate = new Map<string, Session[]>();
-  const earliestRegularSessBySubj = new Map<string, string>();
-  let earliestRegularDate: string | null = null;
-
-  for (const s of sessions) {
-    const arr = sessByDate.get(s.date) ?? [];
-    arr.push(s);
-    sessByDate.set(s.date, arr);
-    if (s.type === 'regular') {
-      const prevMin = earliestRegularSessBySubj.get(s.subjectId);
-      if (!prevMin || s.date < prevMin) earliestRegularSessBySubj.set(s.subjectId, s.date);
-      if (!earliestRegularDate || s.date < earliestRegularDate) earliestRegularDate = s.date;
-    }
-  }
-
-  // Track when each subject became active using createdAt or earliest *regular* session (never a one-off extra class)
-  const subjectStartById = new Map<string, string>();
-  for (const subj of subjects) {
-    const createdIso = toLocalDateFromUnknown(subj.createdAt);
-    const firstRegIso = earliestRegularSessBySubj.get(subj.id);
-    let start = createdIso || firstRegIso || todayIso;
-    if (firstRegIso && firstRegIso < start) start = firstRegIso;
-    if (start > todayIso) start = todayIso;
-    subjectStartById.set(subj.id, start);
-  }
-
-  const semCreatedIso = toLocalDateFromUnknown(semesterCreatedAt);
-  let semesterStartDate = semCreatedIso || todayIso;
-  if (earliestRegularDate && earliestRegularDate < semesterStartDate) {
-    semesterStartDate = earliestRegularDate;
-  }
-  for (const c of calItems) {
-    if (!c.isTemplate && c.date && c.date < semesterStartDate && c.date <= todayIso) {
-      semesterStartDate = c.date;
-    }
-  }
-  if (semesterStartDate > todayIso) semesterStartDate = todayIso;
-
-  const makeCell = (d: Date): HeatmapCell => {
-    const iso = toIsoDate(d);
-    const dayIdx = toMonDayIndex(d);
-    const isToday = iso === todayIso;
-    const isHoliday =
-      !workingDayOverrides.has(iso) &&
-      (holidayDates.has(iso) || (holidayDays.has(dayIdx) && iso >= semesterStartDate));
-    const labsCount = calItems.filter(
-      (item) =>
-        item.kind === 'lab' &&
-        !isCalItemSkippedOnDate(item, iso) &&
-        ((!item.isTemplate && item.date === iso) || (isToday && item.isTemplate && item.day === dayIdx))
-    ).length;
-
-    const daySessions = sessByDate.get(iso) ?? [];
-    let p = 0;
-    let a = 0;
-    let c = 0;
-    for (const s of daySessions) {
-      if (s.status === 'P') p++;
-      else if (s.status === 'A') a++;
-      else if (s.status === 'C') c++;
-    }
-
-    const dateSpecificTasks = calItems.filter(
-      (item) => item.kind === 'task' && !item.isTemplate && item.date === iso
-    );
-    const templateTasksToday = isToday
-      ? calItems.filter(
-          (item) =>
-            item.kind === 'task' &&
-            item.isTemplate &&
-            item.day === dayIdx &&
-            !isCalItemSkippedOnDate(item, iso)
-        )
-      : [];
-    const tasks = [...dateSpecificTasks, ...templateTasksToday];
-    const tasksTotal = tasks.length;
-    const tasksDone = tasks.filter((t) => isCalItemDoneOnDate(t, iso)).length;
-
-    const hasLoggedPAC = daySessions.some(
-      (s) => s.status === 'P' || s.status === 'A' || s.status === 'C'
-    );
-    const inSemesterWindow = isWithinSemester(iso, semesterWindow);
-
-    if (!inSemesterWindow && !hasLoggedPAC) {
-      return {
-        date: iso,
-        dayNum: d.getDate(),
-        label: formatDayDateLabel(iso),
-        state: 'outside',
-        isHoliday: false,
-        isToday,
-        isFuture: false,
-        totalExpected: 0,
-        updatedCount: 0,
-        pendingClasses: 0,
-        p: 0,
-        a: 0,
-        c: 0,
-        tasksDone: 0,
-        tasksTotal: 0,
-        labsCount,
-      };
-    }
-
-    const regKeys = new Set<string>();
-    let regUpdated = 0;
-    for (const subj of subjects) {
-      const slots = (subj.schedule || []).filter((sl) => sl.day === dayIdx);
-      if (slots.length === 0) continue;
-      const subjStart = subjectStartById.get(subj.id) || todayIso;
-      for (const sl of slots) {
-        const key = buildRegularSessionKey(subj.id, iso, sl.startTime);
-        const match = daySessions.find((s) => s.id === key);
-        const appliesToDate = inSemesterWindow && (isToday || Boolean(match) || iso >= subjStart);
-        if (!appliesToDate) continue;
-        regKeys.add(key);
-        if (match && match.status !== 'U') regUpdated++;
-      }
-    }
-
-    const extraSessions = daySessions.filter((s) => !regKeys.has(s.id));
-    const extraUpdated = extraSessions.filter((s) => s.status !== 'U').length;
-    const pendingClasses = inSemesterWindow
-      ? Math.max(0, regKeys.size - regUpdated) + Math.max(0, extraSessions.length - extraUpdated)
-      : 0;
-    const totalExpected = regKeys.size + extraSessions.length + tasksTotal;
-    const updatedCount = regUpdated + extraUpdated + tasksDone;
-    const hasExplicitActivity = daySessions.length > 0 || dateSpecificTasks.length > 0 || isHoliday;
-
-    let state: HeatmapState;
-    if (isHoliday) {
-      state = 'holiday';
-    } else if (!isToday && !hasExplicitActivity && iso < semesterStartDate) {
-      state = 'before';
-    } else if (totalExpected === 0) {
-      state = 'free';
-    } else if (updatedCount >= totalExpected) {
-      state = 'complete';
-    } else if (updatedCount > 0) {
-      state = 'partial';
-    } else {
-      state = 'missed';
-    }
-
-    return {
-      date: iso,
-      dayNum: d.getDate(),
-      label: formatDayDateLabel(iso),
-      state,
-      isHoliday,
-      isToday,
-      isFuture: false,
-      totalExpected,
-      updatedCount,
-      pendingClasses,
-      p,
-      a,
-      c,
-      tasksDone,
-      tasksTotal,
-      labsCount,
-    };
-  };
-
-  // Build 12 distinct LeetCode-style month clusters (never a continuous ribbon, zero boxes for future dates)
   const monthTargets: { year: number; month: number }[] = [];
   if (rangeMode === 'current') {
     for (let mOffset = 11; mOffset >= 0; mOffset--) {
@@ -1247,12 +1994,13 @@ export function buildYearlyHeatmap(
 
     for (let day = 1; day <= daysInMonth; day++) {
       const d = new Date(year, month, day);
-      const iso = toIsoDate(d);
-      if (iso > todayIso) {
-        // Strictly omit boxes for dates that haven't happened yet
+      if (toIsoDate(d) > ctx.todayIso) {
         currentWeek.push(null);
       } else {
-        const cell = makeCell(d);
+        const cell = buildHeatmapCellForDate(d, ctx, {
+          emptyState: 'free',
+          respectSemesterWindow: true,
+        });
         allCells.push(cell);
         currentWeek.push(cell);
         hasAnyDay = true;
@@ -1267,7 +2015,6 @@ export function buildYearlyHeatmap(
       weeks.push(currentWeek);
     }
 
-    // Trim completely empty trailing week columns (e.g. remaining future weeks in current month)
     while (weeks.length > 0 && weeks[weeks.length - 1].every((c) => c === null)) {
       weeks.pop();
     }
@@ -1363,9 +2110,10 @@ export function buildSketchExportCsv(
     ? subjects.filter((subj) => Boolean(subj.semId && semById.has(subj.semId)))
     : subjects;
   const subjectById = new Map(validSubjects.map((s) => [s.id, s]));
-  const validSessions = hasSemFilter
+  const validSessions = (hasSemFilter
     ? sessions.filter((sess) => subjectById.has(sess.subjectId))
-    : sessions;
+    : sessions
+  ).filter((sess) => !isSkippedRegularSession(sess));
 
   const lines: string[] = [];
   lines.push(
@@ -1600,6 +2348,15 @@ export function addMinutesHHMM(hhmm: string, mins: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+export function isTimeOverlap(
+  aStart: number,
+  aEnd: number,
+  bStart: number,
+  bEnd: number
+): boolean {
+  return aStart < bEnd && bStart < aEnd;
+}
+
 export function slotsOverlap(
   aStart: string,
   aEnd: string | undefined,
@@ -1612,7 +2369,123 @@ export function slotsOverlap(
   const bs = timeToMinutes(bStart);
   const beRaw = bEnd ? timeToMinutes(bEnd) : bs + 60;
   const be = beRaw > bs ? beRaw : bs + 60;
-  return as < be && bs < ae;
+  return isTimeOverlap(as, ae, bs, be);
+}
+
+/**
+ * Checks whether a candidate class/session is an **exact duplicate** of an existing
+ * scheduled slot or persisted non-skipped session on the same date:
+ * same `subjectId` + same `date` + same `startTime` + same `endTime` + same `component`.
+ * Partial/intermediate overlaps are intentionally allowed (tagged as `Conflict N`).
+ */
+export function hasExactDuplicateSession(
+  candidate: {
+    subjectId: string;
+    date: string;
+    startTime: string;
+    endTime?: string;
+    component?: SubjectComponent;
+    excludeSessionId?: string;
+    excludeOriginalSlotStart?: string;
+  },
+  subjects: Subject[],
+  sessions: Session[]
+): boolean {
+  const dateKey = normalizeLocalDateKey(candidate.date) || candidate.date;
+  const dayIdx = toMonDayIndex(parseIsoDate(dateKey));
+  const subj = subjects.find((s) => s.id === candidate.subjectId);
+  const candComp: SubjectComponent = candidate.component || 'class';
+  const candStart = candidate.startTime.trim();
+  const candEnd = (candidate.endTime || '').trim();
+  const daySessions = (groupSessionsByDate(sessions).get(dateKey) ?? []).filter(
+    (s) => s.subjectId === candidate.subjectId && !isSkippedRegularSession(s)
+  );
+  const matchedIds = new Set<string>();
+
+  if (subj) {
+    const defaultComp: SubjectComponent = getSubjectComponents(subj, sessions)[0] || 'class';
+    for (const sl of (subj.schedule || []).filter((x) => x.day === dayIdx)) {
+      const match = matchSessionToSlot(subj.id, dateKey, sl, daySessions, matchedIds);
+      if (candidate.excludeOriginalSlotStart && sl.startTime === candidate.excludeOriginalSlotStart) {
+        continue;
+      }
+      if (match && candidate.excludeSessionId && match.id === candidate.excludeSessionId) {
+        continue;
+      }
+      const effStart = (match?.timeSlot || sl.startTime).trim();
+      const effEnd = (match?.endTime || sl.endTime || '').trim();
+      const effComp: SubjectComponent =
+        match?.component || (sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultComp);
+      if (effStart === candStart && effEnd === candEnd && effComp === candComp) {
+        return true;
+      }
+    }
+  }
+
+  for (const s of daySessions) {
+    if (candidate.excludeSessionId && s.id === candidate.excludeSessionId) continue;
+    if (matchedIds.has(s.id)) continue;
+    const effStart = s.timeSlot.trim();
+    const effEnd = (s.endTime || '').trim();
+    const effComp: SubjectComponent = s.component || 'class';
+    if (effStart === candStart && effEnd === candEnd && effComp === candComp) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks whether a candidate class/session overlaps an existing scheduled slot
+ * or persisted non-skipped session for the **same subject on the same date**.
+ */
+export function hasSameSubjectOverlap(
+  candidate: {
+    subjectId: string;
+    date: string;
+    startTime: string;
+    endTime?: string;
+    excludeSessionId?: string;
+    excludeOriginalSlotStart?: string;
+  },
+  subjects: Subject[],
+  sessions: Session[]
+): boolean {
+  const dateKey = normalizeLocalDateKey(candidate.date) || candidate.date;
+  const dayIdx = toMonDayIndex(parseIsoDate(dateKey));
+  const subj = subjects.find((s) => s.id === candidate.subjectId);
+  const daySessions = (groupSessionsByDate(sessions).get(dateKey) ?? []).filter(
+    (s) => s.subjectId === candidate.subjectId && !isSkippedRegularSession(s)
+  );
+  const matchedIds = new Set<string>();
+
+  if (subj) {
+    for (const sl of (subj.schedule || []).filter((x) => x.day === dayIdx)) {
+      const match = matchSessionToSlot(subj.id, dateKey, sl, daySessions, matchedIds);
+      if (candidate.excludeOriginalSlotStart && sl.startTime === candidate.excludeOriginalSlotStart) {
+        continue;
+      }
+      if (match && candidate.excludeSessionId && match.id === candidate.excludeSessionId) {
+        continue;
+      }
+      const effStart = match?.timeSlot || sl.startTime;
+      const effEnd = match?.endTime || sl.endTime;
+      if (slotsOverlap(candidate.startTime, candidate.endTime, effStart, effEnd)) {
+        return true;
+      }
+    }
+  }
+
+  for (const s of daySessions) {
+    if (candidate.excludeSessionId && s.id === candidate.excludeSessionId) continue;
+    if (matchedIds.has(s.id)) continue;
+    if (slotsOverlap(candidate.startTime, candidate.endTime, s.timeSlot, s.endTime)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export const WORKING_DAY_OVERRIDE_SUBTITLE = 'working_day_override';
@@ -1711,7 +2584,7 @@ export function generateCourseCode(
     .split(/\s+/)
     .filter(Boolean);
 
-  let base = '';
+  let base: string;
   if (words.length === 0) {
     base = 'SUBJ';
   } else if (words.length === 1) {
@@ -1744,9 +2617,11 @@ export function generateCourseCode(
 export function computeSubjectStatsByComponent(
   subject: Subject,
   sessions: Session[],
-  filter: 'class' | 'lab' | 'combined'
+  filter: 'class' | 'lab' | 'combined',
+  upToDate?: string,
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null
 ): SubjectStats {
-  if (filter === 'combined') return computeSubjectStats(subject, sessions);
+  if (filter === 'combined') return computeSubjectStats(subject, sessions, upToDate, semester);
 
   const comps = getSubjectComponents(subject);
   const { baseA: subjBaseA, baseT: subjBaseT } = subjectBaseCounts(subject);
@@ -1754,8 +2629,12 @@ export function computeSubjectStatsByComponent(
   const baseA = includeBase ? subjBaseA : 0;
   const baseT = includeBase ? subjBaseT : 0;
 
-  const subSessions = sessions.filter(
-    (s) => s.subjectId === subject.id && (s.component || 'class') === filter
+  const subSessions = filterEffectiveSessions(
+    sessions.filter(
+      (s) => s.subjectId === subject.id && (s.component || 'class') === filter
+    ),
+    upToDate,
+    semester
   );
   let pCount = 0;
   let aCount = 0;

@@ -8,6 +8,12 @@ import { CalItemDialog } from '../components/CalItemDialog';
 import { DayEditorSubjectDialog } from '../components/DayEditorSubjectDialog';
 import { ImportScheduleDialog, ScheduleImportMode } from '../components/ImportScheduleDialog';
 import { MonthPickerPopover } from '../components/MonthPickerPopover';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog';
 import { detectConflicts } from '../lib/conflictDetection';
 import {
   buildSubjectDedupKey,
@@ -34,13 +40,18 @@ import {
   DAYS,
   formatDayDateLabel,
   formatPct,
+  formatSemesterWindowLabel,
   formatTime12h,
   getSubjectComponents,
+  groupSessionsByDate,
   isCalItemDoneOnDate,
   isCalItemSkippedOnDate,
   isDateOrDayHoliday,
+  isSkippedRegularSession,
   isWithinSemester,
+  isWithinSlotRange,
   isWorkingDayOverride,
+  matchSessionToSlot,
   MAX_SEMESTER_NAME_LEN,
   normalizeCourseCode,
   Session,
@@ -104,12 +115,12 @@ export default function Calendar() {
     createSemester,
     addSubject,
     updateSubject,
-    removeSlotFromSubject,
     saveDaySchedule,
     markRegularSession,
     addExtraSession,
     updateSession,
     deleteSession,
+    skipRegularSessionOnDate,
     addCalItem,
     updateCalItem,
     toggleCalItemDone,
@@ -132,6 +143,9 @@ export default function Calendar() {
     room?: string;
     component: SubjectComponent;
   } | null>(null);
+  const [holidayDialogOpen, setHolidayDialogOpen] = useState(false);
+  const [keepMarkedOnHoliday, setKeepMarkedOnHoliday] = useState(true);
+  const [markTasksOnHoliday, setMarkTasksOnHoliday] = useState(false);
   const [calDialogOpen, setCalDialogOpen] = useState(false);
   const [editingCalItem, setEditingCalItem] = useState<CalItem | null>(null);
   const [daySubjectOpen, setDaySubjectOpen] = useState(false);
@@ -237,10 +251,10 @@ export default function Calendar() {
   const statsBySubjectId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeSubjectStats>>();
     for (const s of subjects) {
-      map.set(s.id, computeSubjectStats(s, sessions));
+      map.set(s.id, computeSubjectStats(s, sessions, todayIso, activeSemester));
     }
     return map;
-  }, [subjects, sessions]);
+  }, [subjects, sessions, todayIso, activeSemester]);
 
   const isDateHolidayExplicit = useMemo(
     () =>
@@ -275,51 +289,65 @@ export default function Calendar() {
     [calItems, mode, selectedDateIso, selectedDay, isDayHolidayTemplate]
   );
 
+  const sessionsByDate = useMemo(() => groupSessionsByDate(sessions), [sessions]);
+
   const dayIndicators = useMemo(
     () =>
       DAYS.map((_, idx) => {
         const dateIso = toIsoDate(weekDates[idx]);
-        const inWindow = isWithinSemester(dateIso, activeSemester);
+        const inWindow = mode === 'day' ? true : isWithinSemester(dateIso, activeSemester);
         const isHol =
-          mode === 'date'
+          inWindow &&
+          (mode === 'date'
             ? isDateOrDayHoliday(calItems, dateIso, idx)
             : calItems.some(
                 (c) => c.kind === 'holiday' && Boolean(c.isTemplate) && c.day === idx
-              );
+              ));
         let classCount = 0;
         let unmarkedCount = 0;
+        const daySessions = sessionsByDate.get(dateIso) ?? [];
         const matchedIds = new Set<string>();
 
-        for (const subj of subjects) {
-          const slots = (subj.schedule || []).filter((sl) => sl.day === idx);
-          for (const sl of slots) {
-            classCount++;
-            if (mode === 'date') {
-              const regKey = buildRegularSessionKey(subj.id, dateIso, sl.startTime);
-              const sess = sessions.find((s) => s.id === regKey);
-              if (sess) matchedIds.add(sess.id);
-              if (inWindow && !isHol && (!sess || sess.status === 'U')) unmarkedCount++;
+        if (inWindow) {
+          for (const subj of subjects) {
+            const slots = (subj.schedule || []).filter((sl) => sl.day === idx);
+            for (const sl of slots) {
+              if (mode === 'date') {
+                if (!isWithinSlotRange(dateIso, sl, activeSemester, subj)) continue;
+                const sess = matchSessionToSlot(subj.id, dateIso, sl, daySessions, matchedIds);
+                if (sess && isSkippedRegularSession(sess)) continue;
+                if (isHol && (!sess || sess.status === 'U')) continue;
+                classCount++;
+                if (!isHol && (!sess || sess.status === 'U')) unmarkedCount++;
+              } else {
+                classCount++;
+              }
             }
           }
-        }
 
-        if (mode === 'date') {
-          const unmatched = sessions.filter(
-            (s) => s.date === dateIso && !matchedIds.has(s.id)
-          );
-          classCount += unmatched.length;
-          if (inWindow && !isHol) {
-            unmarkedCount += unmatched.filter((s) => s.status === 'U').length;
+          if (mode === 'date') {
+            const unmatched = daySessions.filter((s) => {
+              if (matchedIds.has(s.id) || isSkippedRegularSession(s)) return false;
+              if (isHol && s.status === 'U' && s.type !== 'extra') return false;
+              const subj = subjects.find((x) => x.id === s.subjectId);
+              if (!subj) return false;
+              return isWithinSlotRange(dateIso, { type: s.component }, activeSemester, subj);
+            });
+            classCount += unmatched.length;
+            if (!isHol) {
+              unmarkedCount += unmatched.filter((s) => s.status === 'U').length;
+            }
           }
         }
 
         const hasTaskOrLab = calItems.some(
           (c) =>
             c.kind !== 'holiday' &&
+            (inWindow ? true : c.kind === 'task') &&
             (mode === 'day'
               ? Boolean(c.isTemplate) && c.day === idx
               : ((Boolean(c.isTemplate) && c.day === idx && !isCalItemSkippedOnDate(c, dateIso)) ||
-                  (!c.isTemplate && c.date === dateIso)))
+                  (!c.isTemplate && c.date === dateIso && !isCalItemSkippedOnDate(c, dateIso))))
         );
 
         return {
@@ -328,92 +356,104 @@ export default function Calendar() {
           hasUnmarked: unmarkedCount > 0,
         };
       }),
-    [weekDates, subjects, sessions, calItems, mode]
+    [weekDates, subjects, sessionsByDate, calItems, mode, activeSemester]
+  );
+
+  const isSelectedDateOutside =
+    mode === 'date' &&
+    Boolean(activeSemester) &&
+    !isWithinSemester(selectedDateIso, activeSemester);
+
+  const semesterWindowLabel = useMemo(
+    () => formatSemesterWindowLabel(activeSemester),
+    [activeSemester]
   );
 
   const entries = useMemo<TimelineEntry[]>(() => {
     const list: TimelineEntry[] = [];
+    const daySessions = mode === 'date' ? sessionsByDate.get(selectedDateIso) ?? [] : [];
     const matchedSessionIds = new Set<string>();
 
-    for (const subj of subjects) {
-      const defaultComp: SubjectComponent = getSubjectComponents(subj, sessions)[0] || 'class';
-      const slots = (subj.schedule || []).filter((sl) => sl.day === selectedDay);
-      slots.forEach((sl, slIdx) => {
-        const regKey = buildRegularSessionKey(subj.id, selectedDateIso, sl.startTime);
-        const sess =
-          mode === 'date'
-            ? sessions.find((s) => s.id === regKey) ||
-              sessions.find(
-                (s) =>
-                  !matchedSessionIds.has(s.id) &&
-                  s.date === selectedDateIso &&
-                  s.subjectId === subj.id &&
-                  s.type === 'regular' &&
-                  s.timeSlot === sl.startTime
-              )
-            : undefined;
-        if (sess) matchedSessionIds.add(sess.id);
-        const slotComp: SubjectComponent =
-          sess?.component ||
-          (sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultComp);
-        list.push({
-          kind: 'regular',
-          id: `${subj.id}_${sl.startTime}_${sl.endTime}_${slIdx}`,
-          timeSlot: sess?.timeSlot || sl.startTime,
-          endTime: sess?.endTime || sl.endTime,
-          subjectId: subj.id,
-          subjectName: subj.name,
-          subjectCode: normalizeCourseCode(subj.code) || undefined,
-          room: sess?.room !== undefined ? sess.room : sl.room,
-          slotStartTime: sl.startTime,
-          slotEndTime: sl.endTime,
-          slotRoom: sl.room,
-          component: slotComp,
-          status: sess ? sess.status : 'U',
-          notify: sess?.notify,
-          session: sess,
-          isUnscheduled: false,
-        });
-      });
-    }
-
-    if (mode === 'date') {
-      const unmatched = sessions.filter(
-        (s) => s.date === selectedDateIso && !matchedSessionIds.has(s.id)
-      );
-      for (const s of unmatched) {
-        const subj = subjects.find((x) => x.id === s.subjectId);
-        const fallbackComp: SubjectComponent =
-          s.component || getSubjectComponents(subj)[0] || 'class';
-        if (s.type === 'extra') {
-          list.push({
-            kind: 'extra',
-            id: s.id,
-            timeSlot: s.timeSlot,
-            endTime: s.endTime,
-            subjectId: s.subjectId,
-            subjectName: subj?.name || 'Extra class',
-            subjectCode: subj ? normalizeCourseCode(subj.code) || undefined : undefined,
-            component: fallbackComp,
-            status: s.status,
-            notify: s.notify,
-            session: s,
-          });
-        } else {
+    // Never show regular/extra classes or sessions on dates outside the active semester window
+    if (!isSelectedDateOutside) {
+      for (const subj of subjects) {
+        const defaultComp: SubjectComponent = getSubjectComponents(subj, sessions)[0] || 'class';
+        const slots = (subj.schedule || []).filter((sl) => sl.day === selectedDay);
+        slots.forEach((sl, slIdx) => {
+          if (mode === 'date' && !isWithinSlotRange(selectedDateIso, sl, activeSemester, subj)) return;
+          const sess =
+            mode === 'date'
+              ? matchSessionToSlot(subj.id, selectedDateIso, sl, daySessions, matchedSessionIds)
+              : undefined;
+          // Respect single-date skipped overrides and suppress unlogged virtual slots on Holidays
+          if (mode === 'date' && sess && isSkippedRegularSession(sess)) return;
+          if (mode === 'date' && isHolidaySelected && (!sess || sess.status === 'U')) return;
+          const slotComp: SubjectComponent =
+            sess?.component ||
+            (sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultComp);
           list.push({
             kind: 'regular',
-            id: s.id,
-            timeSlot: s.timeSlot,
-            endTime: s.endTime,
-            subjectId: s.subjectId,
-            subjectName: subj?.name || 'Regular class',
-            subjectCode: subj ? normalizeCourseCode(subj.code) || undefined : undefined,
-            component: fallbackComp,
-            status: s.status,
-            notify: s.notify,
-            session: s,
-            isUnscheduled: true,
+            id: `${subj.id}_${sl.startTime}_${sl.endTime}_${slIdx}`,
+            timeSlot: sess?.timeSlot || sl.startTime,
+            endTime: sess?.endTime || sl.endTime,
+            subjectId: subj.id,
+            subjectName: subj.name,
+            subjectCode: normalizeCourseCode(subj.code) || undefined,
+            room: sess?.room !== undefined ? sess.room : sl.room,
+            slotStartTime: sl.startTime,
+            slotEndTime: sl.endTime,
+            slotRoom: sl.room,
+            component: slotComp,
+            status: sess ? sess.status : 'U',
+            notify: sess?.notify,
+            session: sess,
+            isUnscheduled: false,
           });
+        });
+      }
+
+      if (mode === 'date') {
+        const unmatched = daySessions.filter((s) => {
+          if (matchedSessionIds.has(s.id) || isSkippedRegularSession(s)) return false;
+          if (isHolidaySelected && s.status === 'U' && s.type !== 'extra') return false;
+          const subj = subjects.find((x) => x.id === s.subjectId);
+          if (!subj) return false;
+          return isWithinSlotRange(selectedDateIso, { type: s.component }, activeSemester, subj);
+        });
+        for (const s of unmatched) {
+          const subj = subjects.find((x) => x.id === s.subjectId);
+          const fallbackComp: SubjectComponent =
+            s.component || getSubjectComponents(subj)[0] || 'class';
+          if (s.type === 'extra') {
+            list.push({
+              kind: 'extra',
+              id: s.id,
+              timeSlot: s.timeSlot,
+              endTime: s.endTime,
+              subjectId: s.subjectId,
+              subjectName: subj?.name || 'Extra class',
+              subjectCode: subj ? normalizeCourseCode(subj.code) || undefined : undefined,
+              component: fallbackComp,
+              status: s.status,
+              notify: s.notify,
+              session: s,
+            });
+          } else {
+            list.push({
+              kind: 'regular',
+              id: s.id,
+              timeSlot: s.timeSlot,
+              endTime: s.endTime,
+              subjectId: s.subjectId,
+              subjectName: subj?.name || 'Regular class',
+              subjectCode: subj ? normalizeCourseCode(subj.code) || undefined : undefined,
+              component: fallbackComp,
+              status: s.status,
+              notify: s.notify,
+              session: s,
+              isUnscheduled: true,
+            });
+          }
         }
       }
     }
@@ -421,10 +461,11 @@ export default function Calendar() {
     const dayItems = calItems.filter(
       (c) =>
         c.kind !== 'holiday' &&
+        (isSelectedDateOutside ? c.kind === 'task' : true) &&
         (mode === 'day'
           ? Boolean(c.isTemplate) && c.day === selectedDay
           : (Boolean(c.isTemplate) && c.day === selectedDay && !isCalItemSkippedOnDate(c, selectedDateIso)) ||
-            (!c.isTemplate && c.date === selectedDateIso))
+            (!c.isTemplate && c.date === selectedDateIso && !isCalItemSkippedOnDate(c, selectedDateIso)))
     );
     for (const item of dayItems) {
       list.push({
@@ -436,7 +477,19 @@ export default function Calendar() {
     }
 
     return list.sort((a, b) => a.timeSlot.localeCompare(b.timeSlot));
-  }, [subjects, sessions, calItems, mode, selectedDay, selectedDateIso]);
+  }, [isSelectedDateOutside, isHolidaySelected, activeSemester, subjects, sessions, sessionsByDate, calItems, mode, selectedDay, selectedDateIso]);
+
+  const tasksOnSelectedDateCount = useMemo(
+    () =>
+      calItems.filter(
+        (c) =>
+          c.kind === 'task' &&
+          !isCalItemSkippedOnDate(c, selectedDateIso) &&
+          ((!c.isTemplate && c.date === selectedDateIso) ||
+            (Boolean(c.isTemplate) && c.day === selectedDay))
+      ).length,
+    [calItems, selectedDateIso, selectedDay]
+  );
 
   const conflictBadges = useMemo(() => {
     const classEntries = entries
@@ -804,12 +857,15 @@ export default function Calendar() {
           {DAYS.map((label, idx) => {
             const active = selectedDay === idx;
             const dateIso = toIsoDate(weekDates[idx]);
+            const dayInWindow =
+              mode === 'day' ? true : isWithinSemester(dateIso, activeSemester);
             const dayIsHoliday =
-              mode === 'date'
+              dayInWindow &&
+              (mode === 'date'
                 ? isDateOrDayHoliday(calItems, dateIso, idx)
                 : calItems.some(
                     (c) => c.kind === 'holiday' && Boolean(c.isTemplate) && c.day === idx
-                  );
+                  ));
             const dayIsToday = mode === 'date' && dateIso === todayIso;
             const dots = dayIndicators[idx];
             const pillBg = active
@@ -913,7 +969,43 @@ export default function Calendar() {
         )}
       </div>
 
-      {/* Compact Single-Line Action Bar: two add buttons + holiday toggle */}
+      {/* Compact Single-Line Action Bar: Tasks always allowed; Classes & Holidays disabled outside semester */}
+      {isSelectedDateOutside ? (
+        <div className="mb-3 flex flex-col gap-2.5">
+          <div
+            className="sk-card flex flex-col items-center gap-1 px-4 py-5 text-center"
+            style={{
+              background: 'var(--surface-2)',
+              border: '1.8px dashed var(--border)',
+            }}
+          >
+            <h3 className="serif text-[17px] font-bold" style={{ color: 'var(--honey-ink)' }}>
+              Outside semester range
+            </h3>
+            {semesterWindowLabel && (
+              <p className="text-[12.5px] font-semibold" style={{ color: 'var(--muted)' }}>
+                Move within {semesterWindowLabel}
+              </p>
+            )}
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+              Classes and holidays are disabled here · Tasks stay available
+            </p>
+          </div>
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                if (!requireSemester()) return;
+                setEditingCalItem(null);
+                setCalDialogOpen(true);
+              }}
+              className="sk-dashed-btn min-w-[160px] whitespace-nowrap px-4 py-2 text-[12px]"
+            >
+              + Task
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="mb-3 grid min-h-[38px] grid-cols-[1.25fr_0.85fr_0.9fr] gap-1.5 sm:grid-cols-3 sm:gap-2">
         <button
           type="button"
@@ -952,8 +1044,17 @@ export default function Calendar() {
           type="button"
           onClick={() => {
             if (!requireSemester()) return;
-            if (mode === 'date') toggleHolidayDate(selectedDateIso);
-            else toggleHolidayDay(selectedDay);
+            if (mode === 'date') {
+              if (!isDateHolidayExplicit && !isWorkingOverride && !isDayHolidayTemplate) {
+                setKeepMarkedOnHoliday(true);
+                setMarkTasksOnHoliday(false);
+                setHolidayDialogOpen(true);
+              } else {
+                toggleHolidayDate(selectedDateIso);
+              }
+            } else {
+              toggleHolidayDay(selectedDay);
+            }
           }}
           className="sk-btn inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap px-2 py-2 text-[11px] sm:text-xs"
           style={{
@@ -991,21 +1092,7 @@ export default function Calendar() {
           </span>
         </button>
       </div>
-
-      {mode === 'date' &&
-        activeSemester &&
-        !isWithinSemester(selectedDateIso, activeSemester) && (
-          <div
-            className="mb-3 rounded-[10px] px-3 py-1.5 text-center text-[11.5px] font-semibold"
-            style={{
-              background: 'var(--surface-2)',
-              color: 'var(--honey-ink)',
-              border: '1.5px dashed var(--border-soft)',
-            }}
-          >
-            Outside the semester range
-          </div>
-        )}
+      )}
 
       {/* Vertical Timeline */}
       {dataLoading ? (
@@ -1093,7 +1180,8 @@ export default function Calendar() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            removeSlotFromSubject(entry.subjectId, selectedDay, entry.timeSlot);
+                            setFocusDaySubjectId(entry.subjectId);
+                            setDaySubjectOpen(true);
                           }}
                           aria-label={`Remove ${entry.subjectName} from ${DAYS[selectedDay]}`}
                           className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border-0 bg-transparent transition-opacity hover:opacity-75"
@@ -1247,13 +1335,26 @@ export default function Calendar() {
                               {conflictTag}
                             </span>
                           )}
+                          {entry.kind === 'extra' && (
+                            <span
+                              className="sk-sticker-hang"
+                              style={{
+                                background: 'var(--terra-bg)',
+                                color: 'var(--terra)',
+                                borderColor: 'var(--terra)',
+                                transform: 'rotate(-1.2deg)',
+                              }}
+                            >
+                              Extra
+                            </span>
+                          )}
                           <span
                             className={`sk-sticker-hang ${
                               isLab ? 'sk-sticker-hang-lab' : 'sk-sticker-hang-class'
                             }`}
                             style={{ transform: 'rotate(-1.2deg)' }}
                           >
-                            {entry.kind === 'extra' ? (isLab ? 'Extra Lab' : 'Extra') : isLab ? 'Lab' : 'Class'}
+                            {isLab ? 'Lab' : 'Class'}
                           </span>
                           <StickerTag status={entry.status} />
                         </div>
@@ -1366,20 +1467,32 @@ export default function Calendar() {
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                             </button>
-                            {(entry.kind === 'extra' || (entry.isUnscheduled && entry.session)) && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (entry.session) deleteSession(entry.session.id);
-                                }}
-                                aria-label={entry.kind === 'extra' ? 'Delete extra class' : 'Delete logged class'}
-                                className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg border-0 bg-transparent transition-opacity hover:opacity-75"
-                                style={{ color: 'var(--terra)' }}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                if (entry.kind === 'extra') {
+                                  if (entry.session) await deleteSession(entry.session.id);
+                                } else {
+                                  await skipRegularSessionOnDate({
+                                    subjectId: entry.subjectId,
+                                    date: selectedDateIso,
+                                    timeSlot: entry.slotStartTime || entry.timeSlot,
+                                    component: entry.component,
+                                    existingSessionId: entry.session?.id,
+                                  });
+                                }
+                              }}
+                              aria-label={
+                                entry.kind === 'extra'
+                                  ? 'Delete extra session'
+                                  : `Remove ${entry.subjectName} for this date`
+                              }
+                              className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg border-0 bg-transparent transition-opacity hover:opacity-75"
+                              style={{ color: 'var(--terra)' }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -1505,6 +1618,7 @@ export default function Calendar() {
           }
         }}
         subjects={subjects}
+        sessions={sessions}
         defaultSubjectId={editingSlotDefaults?.subjectId}
         defaultDate={selectedDateIso}
         defaultTimeSlot={editingSlotDefaults?.timeSlot}
@@ -1512,8 +1626,11 @@ export default function Calendar() {
         defaultRoom={editingSlotDefaults?.room}
         defaultComponent={editingSlotDefaults?.component}
         defaultType={editingSlotDefaults ? 'regular' : 'extra'}
+        lockType={sessionDialogMode === 'add' ? 'extra' : undefined}
+        lockDate={mode === 'date'}
         defaultStatus="U"
         editing={editingSession}
+        semester={activeSemester}
         semesterEndDate={activeSemester?.endDate}
         onSave={async (input) => {
           const origStart = input.originalTimeSlot || input.timeSlot;
@@ -1619,6 +1736,124 @@ export default function Calendar() {
         }}
       />
 
+      <Dialog
+        open={holidayDialogOpen}
+        onOpenChange={(open) => {
+          setHolidayDialogOpen(open);
+          if (!open) {
+            setKeepMarkedOnHoliday(true);
+            setMarkTasksOnHoliday(false);
+          }
+        }}
+      >
+        <DialogContent centeredOnMobile className="sm:max-w-[360px]">
+          <DialogHeader>
+            <DialogTitle>Mark as Holiday</DialogTitle>
+          </DialogHeader>
+
+          <div className="mt-2 flex flex-col gap-2">
+            <label
+              className="flex cursor-pointer items-center justify-between gap-2 rounded-[11px] px-3 py-2"
+              style={{
+                background: 'var(--surface-2)',
+                border: '1.5px solid var(--border-soft)',
+              }}
+            >
+              <div className="min-w-0">
+                <span className="block text-[12px] font-bold">Keep existing marked progress</span>
+                <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                  {keepMarkedOnHoliday
+                    ? 'Preserves P / A / C marks'
+                    : 'Overwrites existing marks to C'}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={keepMarkedOnHoliday}
+                onClick={() => setKeepMarkedOnHoliday((v) => !v)}
+                className={`sk-toggle ${keepMarkedOnHoliday ? '' : 'off'}`}
+              />
+            </label>
+
+            <label
+              className={`flex items-center justify-between gap-2 rounded-[11px] px-3 py-2 ${
+                tasksOnSelectedDateCount === 0 ? 'opacity-60' : 'cursor-pointer'
+              }`}
+              style={{
+                background: 'var(--surface-2)',
+                border: '1.5px solid var(--border-soft)',
+              }}
+            >
+              <div className="min-w-0">
+                <span className="block text-[12px] font-bold">Mark pending tasks as completed</span>
+                <span className="block text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                  {tasksOnSelectedDateCount === 0
+                    ? 'No tasks on this date'
+                    : `${tasksOnSelectedDateCount} ${
+                        tasksOnSelectedDateCount === 1 ? 'task' : 'tasks'
+                      } on this date`}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={markTasksOnHoliday && tasksOnSelectedDateCount > 0}
+                disabled={tasksOnSelectedDateCount === 0}
+                onClick={() => setMarkTasksOnHoliday((v) => !v)}
+                className={`sk-toggle ${
+                  markTasksOnHoliday && tasksOnSelectedDateCount > 0 ? '' : 'off'
+                } disabled:cursor-not-allowed`}
+              />
+            </label>
+          </div>
+
+          <div className="mt-3 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const inc = markTasksOnHoliday && tasksOnSelectedDateCount > 0;
+                const keep = keepMarkedOnHoliday;
+                setHolidayDialogOpen(false);
+                await toggleHolidayDate(selectedDateIso, {
+                  target: 'regular',
+                  keepMarked: keep,
+                  markTasksCompleted: inc,
+                });
+              }}
+              className="sk-btn w-full py-2.5 text-[12.5px]"
+              style={{ background: 'var(--holiday-bg)', color: 'var(--holiday)' }}
+            >
+              Cancel Regular Classes
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const inc = markTasksOnHoliday && tasksOnSelectedDateCount > 0;
+                const keep = keepMarkedOnHoliday;
+                setHolidayDialogOpen(false);
+                await toggleHolidayDate(selectedDateIso, {
+                  target: 'all',
+                  keepMarked: keep,
+                  markTasksCompleted: inc,
+                });
+              }}
+              className="sk-btn w-full py-2.5 text-[12.5px]"
+              style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
+            >
+              Cancel All Classes
+            </button>
+            <button
+              type="button"
+              onClick={() => setHolidayDialogOpen(false)}
+              className="sk-btn w-full py-2 text-[12.5px]"
+            >
+              Close
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <DayEditorSubjectDialog
         open={daySubjectOpen}
         onOpenChange={(open) => {
@@ -1627,8 +1862,10 @@ export default function Calendar() {
         }}
         day={selectedDay}
         semesterName={activeSemester?.name || 'current semester'}
+        semester={activeSemester}
         defaultTarget={defaultTarget}
         subjects={subjects}
+        sessions={sessions}
         focusSubjectId={focusDaySubjectId}
         onSaveDaySchedule={saveDaySchedule}
         onCreateSubject={async (input) => {

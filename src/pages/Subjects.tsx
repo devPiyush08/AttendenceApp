@@ -13,11 +13,15 @@ import { SemesterGateCard } from '../components/SemesterGateCard';
 import { useAuth } from '../contexts/AuthContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
 import {
-  buildRegularSessionKey,
   computeSubjectStats,
   DAYS,
   formatPct,
+  getSubjectActiveRangeLabel,
   getSubjectComponents,
+  groupSessionsByDate,
+  isWithinSlotRange,
+  matchSessionToSlot,
+  projectSessionsForDateRange,
   SessionStatus,
   toIsoDate,
   toMonDayIndex,
@@ -74,8 +78,10 @@ export default function Subjects() {
   const {
     activeSemesters,
     activeSemId,
+    activeSemester,
     subjects,
     sessions,
+    calItems,
     dataLoading,
     selectSemester,
     createSemester,
@@ -149,6 +155,21 @@ export default function Subjects() {
     [today]
   );
 
+  const sessionsByDate = useMemo(() => groupSessionsByDate(sessions), [sessions]);
+
+  const projectedPendingBySubject = useMemo(() => {
+    const projected = projectSessionsForDateRange(subjects, sessions, {
+      semester: activeSemester,
+      calItems,
+      todayIso,
+    });
+    const pendingSet = new Set<string>();
+    for (const s of projected) {
+      if (s.status === 'U' && s.date <= todayIso) pendingSet.add(s.subjectId);
+    }
+    return pendingSet;
+  }, [subjects, sessions, activeSemester, calItems, todayIso]);
+
   const cards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = subjects
@@ -160,9 +181,13 @@ export default function Subjects() {
         );
       })
       .map((subject) => {
-        const stats = computeSubjectStats(subject, sessions);
+        const stats = computeSubjectStats(subject, sessions, todayIso, activeSemester);
         const daySlots = (subject.schedule || [])
-          .filter((sl) => sl.day === todayDayIdx)
+          .filter(
+            (sl) =>
+              sl.day === todayDayIdx &&
+              isWithinSlotRange(todayIso, sl, activeSemester, subject)
+          )
           .sort((a, b) => a.startTime.localeCompare(b.startTime));
         const allDayNames = Array.from(
           new Set<number>((subject.schedule || []).map((sl) => sl.day))
@@ -207,12 +232,18 @@ export default function Subjects() {
     });
 
     return list;
-  }, [subjects, sessions, todayDayIdx, sortBy, searchQuery]);
+  }, [subjects, sessions, todayDayIdx, todayIso, activeSemester, sortBy, searchQuery]);
 
   const scheduledTodayCount = useMemo(
     () =>
-      subjects.filter((s) => (s.schedule || []).some((sl) => sl.day === todayDayIdx)).length,
-    [subjects, todayDayIdx]
+      subjects.filter((s) =>
+        (s.schedule || []).some(
+          (sl) =>
+            sl.day === todayDayIdx &&
+            isWithinSlotRange(todayIso, sl, activeSemester, s)
+        )
+      ).length,
+    [subjects, todayDayIdx, todayIso, activeSemester]
   );
 
   return (
@@ -404,25 +435,28 @@ export default function Subjects() {
             const activeSlot =
               daySlots.find((s) => s.startTime === selectedSlotBySubject[subject.id]) ||
               daySlots[0];
+            const todayDaySessions = sessionsByDate.get(todayIso) ?? [];
+            const matchedTodayIds = new Set<string>();
             const slotSession = activeSlot
-              ? sessions.find(
-                  (s) => s.id === buildRegularSessionKey(subject.id, todayIso, activeSlot.startTime)
-                )
+              ? matchSessionToSlot(subject.id, todayIso, activeSlot, todayDaySessions, matchedTodayIds)
               : undefined;
             const fallbackDateSession = !activeSlot
-              ? sessions.find((s) => s.subjectId === subject.id && s.date === todayIso)
+              ? todayDaySessions.find((s) => s.subjectId === subject.id)
               : undefined;
             const resolvedSession = slotSession || fallbackDateSession;
             const currentStatus: SessionStatus = resolvedSession ? resolvedSession.status : 'U';
             const hasActiveStatus =
               Boolean(resolvedSession) &&
               (currentStatus === 'P' || currentStatus === 'A' || currentStatus === 'C');
-            const hasPendingPastSession = sessions.some(
-              (s) => s.subjectId === subject.id && s.date <= todayIso && s.status === 'U'
-            );
+            const hasPendingPastSession = projectedPendingBySubject.has(subject.id);
             const showSticker = hasActiveStatus || Boolean(activeSlot) || hasPendingPastSession;
 
             const subjectComps = getSubjectComponents(subject, sessions);
+            const activeRangeLabel = getSubjectActiveRangeLabel(
+              subject,
+              activeSemester,
+              sessions
+            );
 
             return (
               <article
@@ -463,7 +497,7 @@ export default function Subjects() {
                   />
                   <div className="min-w-0 flex-1 pr-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h2 className="serif truncate text-[17px] leading-tight">{subject.name}</h2>
+                      <h2 className="serif text-[17px] leading-snug break-words">{subject.name}</h2>
                       {subject.code && (
                         <span
                           className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase"
@@ -480,6 +514,14 @@ export default function Subjects() {
                     <div className="tabular mt-0.5 text-[12px]" style={{ color: 'var(--muted)' }}>
                       {stats.attended}/{stats.total} attended · Goal {stats.target}%
                     </div>
+                    {activeRangeLabel && (
+                      <div
+                        className="mt-0.5 text-[10.5px] font-bold leading-snug break-words"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        {activeRangeLabel}
+                      </div>
+                    )}
                     <div className="mt-1 text-[12.5px] font-bold">
                       <PlainMathLine
                         attended={stats.attended}
@@ -525,6 +567,7 @@ export default function Subjects() {
         semesters={activeSemesters}
         defaultSemId={activeSemId}
         existingSubjects={subjects}
+        sessions={sessions}
         onCreateSemester={createSemester}
         onSave={async (input) => {
           await addSubject(input);
@@ -540,11 +583,13 @@ export default function Subjects() {
           if (!open) setLogDialog(null);
         }}
         subjects={subjects}
+        sessions={sessions}
         defaultSubjectId={logDialog?.subjectId}
         defaultDate={todayIso}
         defaultTimeSlot={logDialog?.timeSlot}
         defaultStatus={logDialog?.status}
         defaultType="extra"
+        semester={activeSemester}
         onSave={async (input) => {
           await addExtraSession({
             subjectId: input.subjectId,

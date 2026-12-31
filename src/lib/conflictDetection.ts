@@ -1,4 +1,4 @@
-import { timeToMinutes } from './sketchbook';
+import { isTimeOverlap, timeToMinutes } from './sketchbook';
 
 export interface ClassTimeEntry {
   id: string;
@@ -10,7 +10,7 @@ export interface ClassTimeEntry {
 /**
  * Pure read-only helper that checks same-day classes for time overlaps using
  * `startA < endB && startB < endA`, groups overlapping classes into connected
- * clusters, and assigns shared badge labels (`C1`, `C2`, ...).
+ * clusters, and assigns shared badge labels (`Conflict 1`, `Conflict 2`, ...).
  *
  * Returns a Map from entry `id` to its conflict badge label. Non-overlapping
  * entries are omitted from the returned Map.
@@ -68,7 +68,7 @@ export function detectConflicts(classes: ClassTimeEntry[]): Map<string, string> 
       for (let j = i + 1; j < ranges.length; j++) {
         const a = ranges[i];
         const b = ranges[j];
-        if (a.start < b.end && b.start < a.end) {
+        if (isTimeOverlap(a.start, a.end, b.start, b.end)) {
           union(i, j);
         }
       }
@@ -85,7 +85,7 @@ export function detectConflicts(classes: ClassTimeEntry[]): Map<string, string> 
 
     for (const members of components.values()) {
       if (members.length < 2) continue;
-      const label = `C${groupCounter++}`;
+      const label = `Conflict ${groupCounter++}`;
       for (const idx of members) {
         result.set(ranges[idx].id, label);
       }

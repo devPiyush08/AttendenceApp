@@ -20,16 +20,23 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+interface DialogContentProps
+  extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
+  /** Center vertically on small mobile viewports instead of anchoring near the top (use for compact non-input dialogs). */
+  centeredOnMobile?: boolean;
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  DialogContentProps
+>(({ className, children, centeredOnMobile = false, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'fixed bottom-0 left-0 right-0 z-50 grid max-h-[90vh] w-full overflow-y-auto rounded-t-[20px] p-5 sm:bottom-auto sm:left-[50%] sm:right-auto sm:top-[50%] sm:max-w-[440px] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:rounded-[18px]',
+        'fixed left-3 right-3 z-50 box-border grid max-h-[85dvh] w-auto min-w-0 max-w-[calc(100vw-24px)] overflow-x-hidden overflow-y-auto rounded-[18px] p-4 sm:left-[50%] sm:right-auto sm:top-[50%] sm:max-h-[90vh] sm:w-full sm:max-w-[440px] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:p-5',
+        centeredOnMobile ? 'top-1/2 -translate-y-1/2' : 'top-4',
         className
       )}
       style={{

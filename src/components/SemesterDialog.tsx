@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -8,8 +8,11 @@ import {
 } from './ui/dialog';
 import {
   addMonthsSafe,
+  CalItem,
+  findOutOfRangeRecords,
   MAX_SEMESTER_NAME_LEN,
   Semester,
+  Session,
   toIsoDate,
 } from '../lib/sketchbook';
 
@@ -24,13 +27,20 @@ interface SemesterDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Pass an existing semester to open in Edit mode; omit for Create mode. */
   initialSemester?: Semester | null;
-  onSave: (value: SemesterFormValue) => Promise<void>;
+  sessions?: Session[];
+  calItems?: CalItem[];
+  onSave: (
+    value: SemesterFormValue,
+    options?: { cleanupOutOfRange?: boolean }
+  ) => Promise<void>;
 }
 
 export function SemesterDialog({
   open,
   onOpenChange,
   initialSemester,
+  sessions = [],
+  calItems = [],
   onSave,
 }: SemesterDialogProps) {
   const isEdit = Boolean(initialSemester);
@@ -39,10 +49,12 @@ export function SemesterDialog({
   const [endDate, setEndDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmShrinkOpen, setConfirmShrinkOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setConfirmShrinkOpen(false);
     if (initialSemester) {
       setName(initialSemester.name || '');
       setStartDate(initialSemester.startDate || '');
@@ -62,6 +74,48 @@ export function SemesterDialog({
     ((origStart && startDate && startDate > origStart) ||
       (origEnd && endDate && endDate < origEnd));
 
+  const outOfRangeImpact = useMemo(() => {
+    if (!initialSemester || !isEdit) {
+      return {
+        outOfRangeSessions: [] as Session[],
+        markedOutOfRangeCount: 0,
+        outOfRangeHolidays: [] as CalItem[],
+      };
+    }
+    return findOutOfRangeRecords(sessions, calItems, initialSemester.id, {
+      startDate: startDate.trim() || undefined,
+      endDate: endDate.trim() || undefined,
+    });
+  }, [initialSemester, isEdit, sessions, calItems, startDate, endDate]);
+
+  const hasOutOfRangeData =
+    outOfRangeImpact.markedOutOfRangeCount > 0 ||
+    outOfRangeImpact.outOfRangeHolidays.length > 0;
+
+  const commitSave = async (cleanupOutOfRange: boolean) => {
+    const trimmedName = name.trim().slice(0, MAX_SEMESTER_NAME_LEN);
+    const finalStart = startDate.trim();
+    const finalEnd = finalStart && !endDate.trim() ? addMonthsSafe(finalStart, 6) : endDate.trim();
+
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(
+        {
+          name: trimmedName,
+          startDate: finalStart || undefined,
+          endDate: finalEnd || undefined,
+        },
+        { cleanupOutOfRange }
+      );
+      onOpenChange(false);
+    } catch {
+      setError('Could not save semester. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim().slice(0, MAX_SEMESTER_NAME_LEN);
@@ -71,32 +125,19 @@ export function SemesterDialog({
     }
 
     const finalStart = startDate.trim();
-    let finalEnd = endDate.trim();
-
-    // Partial input guard: if startDate is set and endDate is blank, auto-fill +6 months
-    if (finalStart && !finalEnd) {
-      finalEnd = addMonthsSafe(finalStart, 6);
-    }
+    const finalEnd = finalStart && !endDate.trim() ? addMonthsSafe(finalStart, 6) : endDate.trim();
 
     if (finalStart && finalEnd && finalEnd < finalStart) {
       setError('End date must be on or after the start date.');
       return;
     }
 
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave({
-        name: trimmedName,
-        startDate: finalStart || undefined,
-        endDate: finalEnd || undefined,
-      });
-      onOpenChange(false);
-    } catch {
-      setError('Could not save semester. Please try again.');
-    } finally {
-      setSaving(false);
+    if (isEdit && hasOutOfRangeData && !confirmShrinkOpen) {
+      setConfirmShrinkOpen(true);
+      return;
     }
+
+    await commitSave(Boolean(isEdit && hasOutOfRangeData));
   };
 
   return (
@@ -130,7 +171,7 @@ export function SemesterDialog({
             />
           </label>
 
-          <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-2 gap-2">
             <label className="flex min-w-0 flex-col gap-1">
               <span
                 className="text-[11px] font-bold uppercase tracking-wider"
@@ -146,7 +187,7 @@ export function SemesterDialog({
                   setStartDate(next);
                   setError(null);
                 }}
-                className="sk-input w-full px-3 py-2 text-[13px]"
+                className="sk-input w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] sm:px-3"
               />
             </label>
 
@@ -165,22 +206,57 @@ export function SemesterDialog({
                   setEndDate(e.target.value);
                   setError(null);
                 }}
-                className="sk-input w-full px-3 py-2 text-[13px]"
+                className="sk-input w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] sm:px-3"
               />
             </label>
           </div>
 
-          {isShrinkingRange && (
-            <p
-              className="rounded-[10px] px-3 py-2 text-[11.5px] font-medium"
+          {confirmShrinkOpen && hasOutOfRangeData ? (
+            <div
+              role="alert"
+              className="rounded-[10px] px-3 py-2.5 text-[12px] font-medium"
               style={{
-                background: 'var(--honey-bg)',
-                color: 'var(--honey-ink)',
-                border: '1.2px solid var(--honey)',
+                background: 'var(--terra-bg)',
+                color: 'var(--ink)',
+                border: '1.5px solid var(--terra)',
               }}
             >
-              Existing logs outside the new range won&apos;t be deleted.
-            </p>
+              <p className="font-bold" style={{ color: 'var(--terra)' }}>
+                Remove out-of-range marked records &amp; holidays?
+              </p>
+              <p className="mt-1 text-[11.5px] leading-snug" style={{ color: 'var(--muted)' }}>
+                Deletes{' '}
+                <b>
+                  {outOfRangeImpact.markedOutOfRangeCount}{' '}
+                  {outOfRangeImpact.markedOutOfRangeCount === 1
+                    ? 'marked record'
+                    : 'marked records'}
+                </b>
+                {outOfRangeImpact.outOfRangeHolidays.length > 0 ? (
+                  <>
+                    {' '}&amp;{' '}
+                    <b>
+                      {outOfRangeImpact.outOfRangeHolidays.length}{' '}
+                      {outOfRangeImpact.outOfRangeHolidays.length === 1 ? 'holiday' : 'holidays'}
+                    </b>
+                  </>
+                ) : null}{' '}
+                outside this range. Unlogged classes just stop showing. <b>Tasks stay safe.</b>
+              </p>
+            </div>
+          ) : (
+            isShrinkingRange && (
+              <p
+                className="rounded-[10px] px-3 py-2 text-[11.5px] font-medium"
+                style={{
+                  background: 'var(--honey-bg)',
+                  color: 'var(--honey-ink)',
+                  border: '1.2px solid var(--honey)',
+                }}
+              >
+                No marked records or holidays fall outside this new range. Unlogged scheduled classes outside it won&apos;t appear, and Tasks will stay safe.
+              </p>
+            )
           )}
 
           {error && (
@@ -196,17 +272,31 @@ export function SemesterDialog({
           <div className="mt-1 flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => onOpenChange(false)}
+              onClick={() => {
+                if (confirmShrinkOpen) setConfirmShrinkOpen(false);
+                else onOpenChange(false);
+              }}
               className="sk-btn px-4 py-2 text-[12.5px]"
             >
-              Cancel
+              {confirmShrinkOpen ? 'Back' : 'Cancel'}
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]"
+              className="sk-btn px-4 py-2 text-[12.5px]"
+              style={
+                confirmShrinkOpen
+                  ? { background: 'var(--terra)', color: '#fff' }
+                  : { background: 'var(--sage-bg)', color: 'var(--sage-d)' }
+              }
             >
-              {saving ? 'Saving…' : isEdit ? 'Save Changes' : 'Create Semester'}
+              {saving
+                ? 'Saving…'
+                : confirmShrinkOpen
+                ? 'Confirm & Remove'
+                : isEdit
+                ? 'Save Changes'
+                : 'Create Semester'}
             </button>
           </div>
         </form>

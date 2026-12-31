@@ -82,6 +82,8 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
   const {
     semesters,
     allSubjects,
+    allSessions,
+    allCalItems,
     activeSemId,
     activeSemester,
     unassignedSubjectsCount,
@@ -96,6 +98,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
     updateSemesterStatus,
     deleteSemesterPermanently,
     deleteUnassignedSubjects,
+    fetchSessionsForSemester,
     fetchFullExportData,
     importBackupJson,
   } = useSketchbookData();
@@ -184,7 +187,30 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
   const [newSemName, setNewSemName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [editingSemester, setEditingSemester] = useState<(typeof semesters)[number] | null>(null);
+  const [editingSemSessions, setEditingSemSessions] = useState<typeof allSessions>([]);
   const [renameText, setRenameText] = useState('');
+
+  useEffect(() => {
+    if (!editingSemester) {
+      setEditingSemSessions([]);
+      return;
+    }
+    if (editingSemester.id === activeSemId) {
+      setEditingSemSessions(allSessions);
+      return;
+    }
+    let cancelled = false;
+    fetchSessionsForSemester(editingSemester.id)
+      .then((list) => {
+        if (!cancelled) setEditingSemSessions(list);
+      })
+      .catch(() => {
+        if (!cancelled) setEditingSemSessions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editingSemester, activeSemId, allSessions, fetchSessionsForSemester]);
   const [confirmDeleteSem, setConfirmDeleteSem] = useState<Semester | null>(null);
   const [confirmCleanUnassigned, setConfirmCleanUnassigned] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<{
@@ -316,7 +342,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
     }
   };
 
-  const handleCreateSemester = async (e: React.FormEvent) => {
+  const _handleCreateSemester = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSemName.trim()) return;
     await createSemester(newSemName);
@@ -324,6 +350,7 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
     setNewSemOpen(false);
     showToast({ message: 'Semester created' });
   };
+  void _handleCreateSemester;
 
   return (
     <AppShell
@@ -1276,9 +1303,11 @@ export default function Profile({ onReplayIntro }: ProfileProps) {
           }
         }}
         initialSemester={editingSemester}
-        onSave={async (val) => {
+        sessions={editingSemester ? editingSemSessions : allSessions}
+        calItems={allCalItems}
+        onSave={async (val, options) => {
           if (editingSemester) {
-            await updateSemester(editingSemester.id, val);
+            await updateSemester(editingSemester.id, val, options);
           } else {
             await createSemester(val.name, {
               startDate: val.startDate,

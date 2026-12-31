@@ -7,8 +7,15 @@ service cloud.firestore {
 
     match /reviews/{userId} {
       allow read: if true;
-      allow create, update: if isOwner(userId)
-        && (!('rating' in incoming()) || (incoming().rating is number && incoming().rating >= 1 && incoming().rating <= 5));
+      allow create, update: if isVerified() && isOwner(userId)
+        && incoming().keys().hasAll(['rating', 'message', 'uid', 'displayName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['rating', 'message', 'uid', 'displayName', 'createdAt', 'updatedAt'])
+        && incoming().rating is number && incoming().rating >= 1 && incoming().rating <= 5
+        && incoming().message is string && incoming().message.size() <= 1000
+        && incoming().uid is string && incoming().uid == userId
+        && incoming().displayName is string && incoming().displayName.size() <= 120
+        && incoming().createdAt is string && incoming().createdAt.size() <= 60
+        && incoming().updatedAt is string && incoming().updatedAt.size() <= 60;
       allow delete: if isOwner(userId);
     }
 
@@ -39,12 +46,14 @@ service cloud.firestore {
     function isValidSlot(slot) {
       return slot is map
         && slot.keys().hasAll(['day', 'startTime', 'endTime'])
-        && slot.keys().hasOnly(['day', 'startTime', 'endTime', 'room', 'type'])
+        && slot.keys().hasOnly(['day', 'startTime', 'endTime', 'room', 'type', 'startDate', 'endDate'])
         && slot.day is number && slot.day >= 0 && slot.day <= 6
         && slot.startTime is string && slot.startTime.size() > 0 && slot.startTime.size() <= 10
         && slot.endTime is string && slot.endTime.size() > 0 && slot.endTime.size() <= 10
         && (!('room' in slot) || (slot.room is string && slot.room.size() <= 40))
-        && (!('type' in slot) || slot.type in ['class', 'lab']);
+        && (!('type' in slot) || slot.type in ['class', 'lab'])
+        && (!('startDate' in slot) || (slot.startDate is string && slot.startDate.size() <= 20 && slot.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('endDate' in slot) || (slot.endDate is string && slot.endDate.size() <= 20 && slot.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$')));
     }
 
     function isValidUser(data) {
@@ -90,7 +99,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'semId', 'name', 'code', 'baseA', 'baseT',
           'totalClasses', 'presentCount', 'excusedCount', 'targetPercentage',
-          'schedule', 'components', 'separateOnDashboard', 'createdAt', 'updatedAt'
+          'schedule', 'components', 'separateOnDashboard',
+          'startDate', 'endDate', 'classStartDate', 'classEndDate', 'labStartDate', 'labEndDate',
+          'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && (!('semId' in data) || (data.semId is string && data.semId.size() <= 128))
@@ -105,6 +116,12 @@ service cloud.firestore {
         && (!('schedule' in data) || (data.schedule is list && data.schedule.size() <= 14 && (data.schedule.size() == 0 || isValidSlot(data.schedule[0]))))
         && (!('components' in data) || (data.components is list && data.components.size() <= 2))
         && (!('separateOnDashboard' in data) || data.separateOnDashboard is bool)
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 20 && data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 20 && data.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('classStartDate' in data) || (data.classStartDate is string && data.classStartDate.size() <= 20 && data.classStartDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('classEndDate' in data) || (data.classEndDate is string && data.classEndDate.size() <= 20 && data.classEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('labStartDate' in data) || (data.labStartDate is string && data.labStartDate.size() <= 20 && data.labStartDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('labEndDate' in data) || (data.labEndDate is string && data.labEndDate.size() <= 20 && data.labEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -209,7 +226,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'name', 'code', 'baseA', 'baseT', 'targetPercentage', 'schedule', 'components', 'separateOnDashboard', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['semId', 'name', 'code', 'baseA', 'baseT', 'targetPercentage', 'schedule', 'components', 'separateOnDashboard', 'startDate', 'endDate', 'classStartDate', 'classEndDate', 'labStartDate', 'labEndDate', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['totalClasses', 'presentCount', 'excusedCount', 'updatedAt'])
           );
         allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(subjectId)

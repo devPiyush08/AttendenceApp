@@ -9,16 +9,20 @@ import {
 import {
   DAY_FULL,
   getSubjectComponents,
+  hasExactDuplicateSession,
   MAX_NOTE_LEN,
   MAX_ROOM_LEN,
   parseIsoDate,
+  Semester,
   Session,
   SessionStatus,
   SessionType,
   Subject,
   SubjectComponent,
+  timeToMinutes,
   toIsoDate,
   toMonDayIndex,
+  validateSessionDateInWindow,
 } from '../lib/sketchbook';
 
 interface SessionDialogProps {
@@ -26,6 +30,7 @@ interface SessionDialogProps {
   onOpenChange: (open: boolean) => void;
   mode?: 'add' | 'edit';
   subjects: Subject[];
+  sessions?: Session[];
   defaultSubjectId?: string;
   defaultDate?: string;
   defaultTimeSlot?: string;
@@ -35,7 +40,9 @@ interface SessionDialogProps {
   defaultType?: SessionType;
   defaultComponent?: SubjectComponent;
   lockType?: SessionType;
+  lockDate?: boolean;
   editing?: Session | null;
+  semester?: Pick<Semester, 'startDate' | 'endDate'> | null;
   semesterEndDate?: string;
   onSave: (input: {
     sessionId?: string;
@@ -59,6 +66,7 @@ export function SessionDialog({
   onOpenChange,
   mode,
   subjects,
+  sessions = [],
   defaultSubjectId,
   defaultDate,
   defaultTimeSlot,
@@ -68,7 +76,9 @@ export function SessionDialog({
   defaultType = 'extra',
   defaultComponent,
   lockType,
+  lockDate = false,
   editing,
+  semester,
   semesterEndDate,
   onSave,
 }: SessionDialogProps) {
@@ -91,6 +101,7 @@ export function SessionDialog({
   const isLockedRegular =
     (Boolean(editing) && editing?.type === 'regular') ||
     (isEditMode && !editing && defaultType === 'regular');
+  const isDateLocked = Boolean(lockDate || isLockedRegular);
 
   useEffect(() => {
     if (!open) {
@@ -133,19 +144,18 @@ export function SessionDialog({
     }
   }, [open, editing, defaultSubjectId, defaultDate, defaultTimeSlot, defaultEndTime, defaultRoom, defaultStatus, defaultType, defaultComponent, lockType, subjects]);
 
-  const selectedSubject = subjects.find((s) => s.id === subjectId);
-  const selectedComponents = getSubjectComponents(selectedSubject);
-  const showComponentPicker =
-    selectedComponents.includes('class') && selectedComponents.includes('lab');
-  const activeComponent: SubjectComponent = showComponentPicker
-    ? component
-    : selectedComponents[0] || 'class';
+  const activeComponent: SubjectComponent = component;
   const isLabSelected = activeComponent === 'lab';
-  const effectiveType: SessionType = isLabSelected
-    ? 'regular'
-    : isLockedRegular && editing
-    ? editing.type
-    : type;
+  const effectiveType: SessionType =
+    isLockedRegular && editing ? editing.type : type;
+  const targetSubjectObj = subjects.find((s) => s.id === subjectId) || null;
+  const effectiveDateForCheck = isLockedRegular && editing ? editing.date : date;
+  const outOfRangeError = validateSessionDateInWindow(
+    effectiveDateForCheck,
+    activeComponent,
+    targetSubjectObj,
+    semester
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,10 +163,40 @@ export function SessionDialog({
       setError('Please pick a subject.');
       return;
     }
+    const targetDate = isLockedRegular && editing ? editing.date : date;
+    const rangeErr = validateSessionDateInWindow(
+      targetDate,
+      activeComponent,
+      targetSubjectObj,
+      semester
+    );
+    if (rangeErr) {
+      setError(rangeErr);
+      return;
+    }
     const cleanStart = timeSlot || '11:00';
     const cleanEnd = endTime.trim();
-    if (cleanEnd && cleanEnd <= cleanStart) {
+    if (cleanEnd && timeToMinutes(cleanEnd) <= timeToMinutes(cleanStart)) {
       setError('End time must be after start time.');
+      return;
+    }
+    if (
+      hasExactDuplicateSession(
+        {
+          subjectId,
+          date: targetDate,
+          startTime: cleanStart,
+          endTime: cleanEnd || undefined,
+          component: activeComponent,
+          excludeSessionId: editing?.id,
+          excludeOriginalSlotStart:
+            isEditMode && isLockedRegular ? originalTimeSlot || defaultTimeSlot : undefined,
+        },
+        subjects,
+        sessions
+      )
+    ) {
+      setError('Already scheduled at this time.');
       return;
     }
     setSaving(true);
@@ -178,8 +218,12 @@ export function SessionDialog({
         applyToWeekly: isEditMode && isLockedRegular ? applyToWeekly : false,
       });
       onOpenChange(false);
-    } catch {
-      setError('Could not save session. Please try again.');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save session. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
@@ -200,14 +244,14 @@ export function SessionDialog({
           </DialogTitle>
           <DialogDescription>
             {isEditMode
-              ? 'Changes apply to this date only.'
-              : 'Cancelled classes never affect attended or total counts.'}
+              ? 'This date only.'
+              : "Cancelled classes don't count toward %."}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-3.5">
+        <form onSubmit={handleSubmit} className="mt-3 flex min-w-0 max-w-full flex-col gap-3.5">
           {!isEditMode && (
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                 Subject
               </span>
@@ -220,9 +264,8 @@ export function SessionDialog({
                   const nextComps = getSubjectComponents(nextSubj);
                   const nextComp = nextComps[0] || 'class';
                   setComponent(nextComp);
-                  if (nextComp === 'lab') setType('regular');
                 }}
-                className="sk-input px-3 py-2 text-[13px] font-semibold"
+                className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px] font-semibold"
                 required
               >
                 {subjects.map((s) => (
@@ -234,22 +277,31 @@ export function SessionDialog({
             </label>
           )}
 
-          <label className="flex flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-              Date{isLockedRegular ? ' (Locked)' : ''}
+              Date{isDateLocked ? ' (Locked)' : ''}
             </span>
             <input
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              disabled={isLockedRegular}
-              className="sk-input px-3 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={isDateLocked}
+              className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
               required
             />
+            {outOfRangeError && (
+              <span
+                role="alert"
+                className="text-[11px] font-semibold break-words"
+                style={{ color: 'var(--terra)' }}
+              >
+                {outOfRangeError}
+              </span>
+            )}
           </label>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="flex flex-col gap-1">
+          <div className="grid min-w-0 grid-cols-2 gap-2.5">
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                 Start Time
               </span>
@@ -257,11 +309,11 @@ export function SessionDialog({
                 type="time"
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value)}
-                className="sk-input px-3 py-2 text-[13px]"
+                className="sk-input w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] sm:px-3"
                 required
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                 End Time (optional)
               </span>
@@ -269,12 +321,12 @@ export function SessionDialog({
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="sk-input px-3 py-2 text-[13px]"
+                className="sk-input w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] sm:px-3"
               />
             </label>
           </div>
 
-          <label className="flex flex-col gap-1">
+          <label className="flex min-w-0 flex-col gap-1">
             <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
               Room (optional)
             </span>
@@ -284,31 +336,61 @@ export function SessionDialog({
               onChange={(e) => setRoom(e.target.value)}
               maxLength={MAX_ROOM_LEN}
               placeholder="e.g. Room 204, Lab B"
-              className="sk-input px-3 py-2 text-[13px]"
+              className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px]"
             />
           </label>
 
-          {showComponentPicker && (
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                Class / Lab
-              </span>
-              <select
-                value={component}
-                onChange={(e) => {
-                  const nextComp = e.target.value as SubjectComponent;
-                  setComponent(nextComp);
-                  if (nextComp === 'lab') setType('regular');
-                }}
-                className="sk-input px-3 py-2 text-[13px] font-semibold"
-              >
-                <option value="class">Class</option>
-                <option value="lab">Lab</option>
-              </select>
-            </label>
-          )}
+          {/* Independent Component (Class | Lab) selector */}
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+              Component
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              {(['class', 'lab'] as SubjectComponent[]).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => {
+                    setComponent(c);
+                    setError(null);
+                  }}
+                  className={`sk-btn py-2 text-[12.5px] capitalize ${
+                    component === c ? 'sk-btn-active' : ''
+                  }`}
+                  style={{
+                    background:
+                      component === c
+                        ? c === 'lab'
+                          ? 'var(--honey-bg)'
+                          : 'var(--sage-bg)'
+                        : 'var(--surface-2)',
+                    color:
+                      component === c
+                        ? c === 'lab'
+                          ? 'var(--honey-ink)'
+                          : 'var(--sage-d)'
+                        : 'var(--muted)',
+                  }}
+                >
+                  {c === 'lab' ? 'Lab' : 'Class'}
+                </button>
+              ))}
+            </div>
+          </div>
 
-          {isLockedRegular || isLabSelected ? null : (
+          {/* Type selector: hidden when locked to 'extra' from Date Editor (+ Class / Lab) */}
+          {lockType === 'extra' && !isEditMode ? (
+            <p
+              className="rounded-[10px] px-3 py-2 text-[11.5px] font-medium"
+              style={{
+                background: 'var(--surface-2)',
+                color: 'var(--muted)',
+                border: '1px dashed var(--border-soft)',
+              }}
+            >
+              For this date only. Use Day Editor for weekly classes.
+            </p>
+          ) : (
             <div className="flex flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
                 Type
@@ -318,35 +400,38 @@ export function SessionDialog({
                   <button
                     key={t}
                     type="button"
-                    disabled={Boolean(editing)}
-                    onClick={() => setType(t)}
+                    disabled={Boolean(editing) || isLockedRegular}
+                    onClick={() => {
+                      setType(t);
+                      setError(null);
+                    }}
                     className={`sk-btn py-2 text-[12.5px] capitalize disabled:cursor-not-allowed disabled:opacity-70 ${
-                      type === t ? 'sk-btn-active' : ''
+                      effectiveType === t ? 'sk-btn-active' : ''
                     }`}
                     style={{
                       background:
-                        type === t
+                        effectiveType === t
                           ? t === 'extra'
                             ? 'var(--terra-bg)'
                             : 'var(--sage-bg)'
                           : 'var(--surface-2)',
                       color:
-                        type === t
+                        effectiveType === t
                           ? t === 'extra'
                             ? 'var(--terra)'
                             : 'var(--sage-d)'
                           : 'var(--muted)',
                     }}
                   >
-                    {t} class
+                    {t}
                   </button>
                 ))}
               </div>
-              {!editing && (
+              {!editing && !isLockedRegular && (
                 <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  {type === 'regular'
+                  {effectiveType === 'regular'
                     ? 'Logs a regular session on this date.'
-                    : 'One-time class on this date only (not added to Day schedule).'}
+                    : "One-time only — doesn't change weekly schedule."}
                 </span>
               )}
             </div>
@@ -491,8 +576,8 @@ export function SessionDialog({
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]"
+              disabled={saving || Boolean(outOfRangeError)}
+              className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving ? 'Saving…' : isEditMode ? 'Save Changes' : 'Add Session'}
             </button>

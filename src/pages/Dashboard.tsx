@@ -13,25 +13,29 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
 import {
-  buildRegularSessionKey,
   buildYearlyHeatmap,
   CalItem,
   computeSubjectStats,
-  computeSubjectStatsByComponent,
+  DashboardBreakdownRow,
   formatPct,
   formatTime12h,
+  getSubjectComponents,
+  groupSessionsByDate,
   HeatmapCell,
   HeatmapRangeMode,
   HeatmapState,
   isCalItemDoneOnDate,
   isCalItemSkippedOnDate,
   isDateOrDayHoliday,
+  isSkippedRegularSession,
+  isWithinSemester,
+  isWithinSlotRange,
+  matchSessionToSlot,
+  partitionDashboardSubjectRows,
   SessionStatus,
   statusColor,
   statusTextColor,
-  Subject,
-  SubjectStats,
-  subjectHasBothComponents,
+  SubjectComponent,
   toIsoDate,
   toMonDayIndex,
 } from '../lib/sketchbook';
@@ -89,6 +93,11 @@ export default function Dashboard() {
   const [today, setToday] = useState(() => new Date());
   const todayIso = toIsoDate(today);
   const todayIdx = toMonDayIndex(today);
+  const todayInSemester = isWithinSemester(todayIso, activeSemester);
+  const isHolidayToday = useMemo(
+    () => todayInSemester && isDateOrDayHoliday(calItems, todayIso, todayIdx),
+    [todayInSemester, calItems, todayIso, todayIdx]
+  );
 
   useEffect(() => {
     const syncToday = () => {
@@ -132,12 +141,13 @@ export default function Dashboard() {
     () =>
       subjects.map((subj) => ({
         subject: subj,
-        stats: computeSubjectStats(subj, sessions),
+        stats: computeSubjectStats(subj, sessions, todayIso, activeSemester),
       })),
-    [subjects, sessions]
+    [subjects, sessions, todayIso, activeSemester]
   );
 
   const todaysClasses = useMemo(() => {
+    if (!todayInSemester) return [];
     const rows: {
       key: string;
       subjectId: string;
@@ -153,39 +163,52 @@ export default function Dashboard() {
       ifSkipPct: number;
       isExtra: boolean;
       isRegular: boolean;
+      component: SubjectComponent;
     }[] = [];
 
-    const matchedKeys = new Set<string>();
-    for (const { subject, stats } of subjectStats) {
-      const slots = (subject.schedule || []).filter((sl) => sl.day === todayIdx);
-      for (const sl of slots) {
-        const key = buildRegularSessionKey(subject.id, todayIso, sl.startTime);
-        const sess = sessions.find((s) => s.id === key);
-        if (sess) matchedKeys.add(sess.id);
-        const status: SessionStatus = sess ? sess.status : 'U';
-        const ifGoPct = ((stats.attended + 1) / (stats.total + 1)) * 100;
-        const ifSkipPct = (stats.attended / (stats.total + 1)) * 100;
-        rows.push({
-          key,
-          subjectId: subject.id,
-          name: subject.name,
-          code: subject.code,
-          timeSlot: sl.startTime,
-          room: sl.room,
-          status,
-          currentPct: stats.percentage,
-          hasData: stats.hasData,
-          target: stats.target,
-          ifGoPct,
-          ifSkipPct,
-          isExtra: false,
-          isRegular: true,
-        });
+    const daySessions = groupSessionsByDate(sessions).get(todayIso) ?? [];
+    const matchedIds = new Set<string>();
+    if (!isHolidayToday) {
+      for (const { subject, stats } of subjectStats) {
+        const defaultComp: SubjectComponent = getSubjectComponents(subject, sessions)[0] || 'class';
+        const slots = (subject.schedule || []).filter((sl) => sl.day === todayIdx);
+        for (let slIdx = 0; slIdx < slots.length; slIdx++) {
+          const sl = slots[slIdx];
+          if (!isWithinSlotRange(todayIso, sl, activeSemester, subject)) continue;
+          const sess = matchSessionToSlot(subject.id, todayIso, sl, daySessions, matchedIds);
+          if (sess && isSkippedRegularSession(sess)) continue;
+          const key = sess ? sess.id : `${subject.id}_${todayIso}_${sl.startTime}_${slIdx}`;
+          const status: SessionStatus = sess ? sess.status : 'U';
+          const comp: SubjectComponent =
+            sess?.component || (sl.type === 'lab' || sl.type === 'class' ? sl.type : defaultComp);
+          const ifGoPct = ((stats.attended + 1) / (stats.total + 1)) * 100;
+          const ifSkipPct = (stats.attended / (stats.total + 1)) * 100;
+          rows.push({
+            key,
+            subjectId: subject.id,
+            name: subject.name,
+            code: subject.code,
+            timeSlot: sess?.timeSlot || sl.startTime,
+            room: sess?.room !== undefined ? sess.room : sl.room,
+            status,
+            currentPct: stats.percentage,
+            hasData: stats.hasData,
+            target: stats.target,
+            ifGoPct,
+            ifSkipPct,
+            isExtra: false,
+            isRegular: true,
+            component: comp,
+          });
+        }
       }
     }
 
-    const unmatchedToday = sessions.filter(
-      (s) => s.date === todayIso && !matchedKeys.has(s.id)
+    const unmatchedToday = daySessions.filter(
+      (s) =>
+        !matchedIds.has(s.id) &&
+        !isSkippedRegularSession(s) &&
+        (!isHolidayToday || s.status !== 'U' || s.type === 'extra')
     );
     for (const ex of unmatchedToday) {
       const match = subjectStats.find((x) => x.subject.id === ex.subjectId);
@@ -197,6 +220,7 @@ export default function Dashboard() {
         name: subject.name,
         code: subject.code,
         timeSlot: ex.timeSlot,
+        room: ex.room,
         status: ex.status,
         currentPct: stats.percentage,
         hasData: stats.hasData,
@@ -205,51 +229,36 @@ export default function Dashboard() {
         ifSkipPct: (stats.attended / (stats.total + 1)) * 100,
         isExtra: ex.type === 'extra',
         isRegular: false,
+        component: ex.component === 'lab' ? 'lab' : 'class',
       });
     }
 
     return rows.sort((a, b) => a.timeSlot.localeCompare(b.timeSlot));
-  }, [subjectStats, sessions, todayIdx, todayIso]);
+  }, [todayInSemester, isHolidayToday, activeSemester, subjectStats, sessions, todayIdx, todayIso]);
 
-  const todaySubjectIds = useMemo(
-    () => new Set(todaysClasses.map((r) => r.subjectId)),
-    [todaysClasses]
+  const { todaysRows: todaysSubjects, otherRows: otherSubjects } = useMemo(
+    () =>
+      partitionDashboardSubjectRows(
+        subjects,
+        sessions,
+        todaysClasses,
+        todayIso,
+        activeSemester
+      ),
+    [subjects, sessions, todaysClasses, todayIso, activeSemester]
   );
 
-  const { todaysSubjects, otherSubjects } = useMemo(() => {
-    const tList: { subject: Subject; stats: SubjectStats }[] = [];
-    const oList: { subject: Subject; stats: SubjectStats }[] = [];
-    for (const row of subjectStats) {
-      if (todaySubjectIds.has(row.subject.id)) tList.push(row);
-      else oList.push(row);
-    }
-    const sortByUrgency = (
-      a: { subject: Subject; stats: SubjectStats },
-      b: { subject: Subject; stats: SubjectStats }
-    ) => {
-      const aGap = a.stats.hasData ? a.stats.percentage - a.stats.target : 999;
-      const bGap = b.stats.hasData ? b.stats.percentage - b.stats.target : 999;
-      if (aGap !== bGap) return aGap - bGap;
-      return a.subject.name.localeCompare(b.subject.name);
-    };
-    return {
-      todaysSubjects: tList.sort(sortByUrgency),
-      otherSubjects: oList.sort(sortByUrgency),
-    };
-  }, [subjectStats, todaySubjectIds]);
-
   const insights = useMemo(() => {
-    const isHolidayToday = isDateOrDayHoliday(calItems, todayIso, todayIdx);
     const classesMarked = todaysClasses.filter((r) => r.status !== 'U').length;
 
+    // Strictly match buildHeatmapCellForDate: only kind === 'task' counts toward Overview & Heatmap totals
     const todayTasks = calItems
       .filter(
         (item) =>
-          (item.kind === 'task' || item.kind === 'lab') &&
+          item.kind === 'task' &&
+          !isCalItemSkippedOnDate(item, todayIso) &&
           ((!item.isTemplate && item.date === todayIso) ||
-            (Boolean(item.isTemplate) &&
-              item.day === todayIdx &&
-              !isCalItemSkippedOnDate(item, todayIso)))
+            (Boolean(item.isTemplate) && item.day === todayIdx))
       )
       .sort((a, b) => (a.timeSlot || '').localeCompare(b.timeSlot || ''));
     const tasksTotal = todayTasks.length;
@@ -269,7 +278,7 @@ export default function Dashboard() {
       totalDone,
       todayPct,
     };
-  }, [calItems, todaysClasses, todayIso, todayIdx]);
+  }, [isHolidayToday, calItems, todaysClasses, todayIso, todayIdx]);
 
   const heatmap = useMemo(
     () =>
@@ -357,26 +366,25 @@ export default function Dashboard() {
     }
   };
 
-  const todayClassesPct =
-    todaysClasses.length > 0 ? (insights.classesMarked / todaysClasses.length) * 100 : 100;
+  const overviewOutsideOnly = !todayInSemester && insights.tasksTotal === 0;
+  const overviewPct = overviewOutsideOnly ? 0 : insights.todayPct;
 
-  const todayRingColor = insights.isHolidayToday
+  const todayRingColor = overviewOutsideOnly
+    ? 'var(--border-soft)'
+    : insights.isHolidayToday && insights.totalExpected === 0
     ? 'var(--holiday)'
-    : todaysClasses.length === 0 || insights.classesMarked >= todaysClasses.length
+    : insights.totalExpected === 0 || insights.totalDone >= insights.totalExpected
     ? 'var(--sage)'
-    : insights.classesMarked > 0
+    : insights.totalDone > 0
     ? 'var(--honey)'
     : 'var(--terra)';
 
-  const renderSingleSubjectBar = (
-    key: string,
-    subjectId: string,
-    label: string,
-    stats: SubjectStats,
+  const renderSubjectRow = (
+    item: DashboardBreakdownRow,
     isTodayBox: boolean,
-    idx: number,
-    badge?: 'CLASS' | 'LAB'
+    idx: number
   ) => {
+    const { key, subject, stats, component, badge } = item;
     const isBelow = stats.hasData && stats.percentage < stats.target;
     const chipLabel = !stats.hasData
       ? 'No logs'
@@ -391,15 +399,16 @@ export default function Dashboard() {
         key={key}
         type="button"
         onClick={() =>
-          navigate(`/subject/${subjectId}`, {
+          navigate(`/subject/${subject.id}`, {
             state: {
               from: 'dashboard',
               returnTo: '/',
               returnLabel: 'Back to Dashboard',
+              initialTab: component,
             },
           })
         }
-        className="grid cursor-pointer grid-cols-[minmax(96px,1.15fr)_1fr_50px_68px] items-center gap-2.5 py-2.5 text-left transition-opacity hover:opacity-80"
+        className="flex cursor-pointer flex-col gap-2 py-2.5 text-left transition-opacity hover:opacity-80 sm:grid sm:grid-cols-[minmax(112px,1.35fr)_1fr_50px_68px] sm:items-center sm:gap-2.5"
         style={{ borderTop: idx === 0 ? 'none' : '1px dashed var(--border-soft)' }}
       >
         <div className="flex min-w-0 items-center gap-1.5">
@@ -413,7 +422,9 @@ export default function Dashboard() {
               aria-hidden="true"
             />
           )}
-          <span className="serif truncate text-[15px] font-bold">{label}</span>
+          <span className="serif min-w-0 flex-1 text-[15px] font-bold leading-snug break-words">
+            {subject.name}
+          </span>
           {badge && (
             <span
               className="shrink-0 rounded px-1 py-0.5 text-[8.5px] font-extrabold uppercase leading-none"
@@ -428,81 +439,64 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div
-          className="relative h-[11px] rounded-full"
-          style={{
-            background: 'var(--track)',
-            border: '1.2px solid var(--border)',
-          }}
-        >
+        <div className="flex min-w-0 items-center gap-2 sm:contents">
           <div
-            className="h-full rounded-full transition-all duration-300"
+            className="relative h-[11px] min-w-0 flex-1 rounded-full sm:flex-none"
             style={{
-              width: `${stats.hasData ? Math.min(100, stats.percentage) : 0}%`,
-              background: statusColor(stats.percentage, stats.target),
+              background: 'var(--track)',
+              border: '1.2px solid var(--border)',
             }}
-          />
-          <div
-            className="absolute -bottom-[3px] -top-[3px] w-[2px] rounded-full"
+          >
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${stats.hasData ? Math.min(100, stats.percentage) : 0}%`,
+                background: statusColor(stats.percentage, stats.target),
+              }}
+            />
+            <div
+              className="absolute -bottom-[3px] -top-[3px] w-[2px] rounded-full"
+              style={{
+                left: `${Math.min(100, Math.max(0, stats.target))}%`,
+                background: 'var(--ink)',
+              }}
+            />
+          </div>
+
+          <b
+            className="serif tabular shrink-0 text-right text-[14.5px]"
             style={{
-              left: `${Math.min(100, Math.max(0, stats.target))}%`,
-              background: 'var(--ink)',
+              color: stats.hasData ? statusTextColor(stats.percentage, stats.target) : 'var(--muted)',
             }}
-          />
+          >
+            {stats.hasData ? `${formatPct(stats.percentage)}%` : '—'}
+          </b>
+
+          <span
+            className="tabular shrink-0 rounded-[6px] px-2 py-0.5 text-center text-[11.5px] font-bold"
+            style={{
+              background: !stats.hasData
+                ? 'var(--surface-2)'
+                : isBelow
+                ? 'var(--terra-bg)'
+                : stats.canSkipCount === 0
+                ? 'var(--honey-bg)'
+                : 'var(--sage-bg)',
+              color: !stats.hasData
+                ? 'var(--muted)'
+                : isBelow
+                ? 'var(--terra)'
+                : stats.canSkipCount === 0
+                ? 'var(--honey-ink)'
+                : 'var(--sage-d)',
+              border: '1.2px solid var(--border)',
+            }}
+          >
+            {chipLabel}
+          </span>
         </div>
-
-        <b
-          className="serif tabular text-right text-[14.5px]"
-          style={{
-            color: stats.hasData ? statusTextColor(stats.percentage, stats.target) : 'var(--muted)',
-          }}
-        >
-          {stats.hasData ? `${formatPct(stats.percentage)}%` : '—'}
-        </b>
-
-        <span
-          className="tabular rounded-[6px] px-2 py-0.5 text-center text-[11.5px] font-bold"
-          style={{
-            background: !stats.hasData
-              ? 'var(--surface-2)'
-              : isBelow
-              ? 'var(--terra-bg)'
-              : stats.canSkipCount === 0
-              ? 'var(--honey-bg)'
-              : 'var(--sage-bg)',
-            color: !stats.hasData
-              ? 'var(--muted)'
-              : isBelow
-              ? 'var(--terra)'
-              : stats.canSkipCount === 0
-              ? 'var(--honey-ink)'
-              : 'var(--sage-d)',
-            border: '1.2px solid var(--border)',
-          }}
-        >
-          {chipLabel}
-        </span>
       </button>
     );
-  };
-
-  const renderSubjectRow = (
-    item: { subject: Subject; stats: SubjectStats },
-    isTodayBox: boolean,
-    idx: number
-  ) => {
-    const { subject, stats } = item;
-    if (subject.separateOnDashboard && subjectHasBothComponents(subject)) {
-      const classStats = computeSubjectStatsByComponent(subject, sessions, 'class');
-      const labStats = computeSubjectStatsByComponent(subject, sessions, 'lab');
-      return (
-        <React.Fragment key={subject.id}>
-          {renderSingleSubjectBar(`${subject.id}_class`, subject.id, subject.name, classStats, isTodayBox, idx, 'CLASS')}
-          {renderSingleSubjectBar(`${subject.id}_lab`, subject.id, subject.name, labStats, isTodayBox, idx + 1, 'LAB')}
-        </React.Fragment>
-      );
-    }
-    return renderSingleSubjectBar(subject.id, subject.id, subject.name, stats, isTodayBox, idx);
   };
 
   return (
@@ -617,13 +611,27 @@ export default function Dashboard() {
           {/* Row 1: Overview (Ring + ONLY 2 Tabs: Marked & Tasks) + Today's Tasks */}
           <div className="grid grid-cols-1 gap-2.5 md:gap-3 lg:grid-cols-[0.95fr_1.05fr]">
             <section className="sk-card relative flex flex-col p-3 md:p-4">
-              <div className="flex items-center gap-1.5">
-                <h2 className="serif text-[17px] font-bold md:text-[19px]">Overview</h2>
-                <InfoButton
-                  title="Overview"
-                  text="Today's completion ring with Marked subjects and Tasks completed."
-                  align="left"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <h2 className="serif text-[17px] font-bold md:text-[19px]">Overview</h2>
+                  <InfoButton
+                    title="Overview"
+                    text="Today's completion ring combining scheduled classes and tasks, matching the Activity heatmap."
+                    align="left"
+                  />
+                </div>
+                {!todayInSemester && (
+                  <span
+                    className="rounded-md px-2 py-0.5 text-[10px] font-bold"
+                    style={{
+                      background: 'var(--surface-2)',
+                      color: 'var(--honey-ink)',
+                      border: '1px dashed var(--border-soft)',
+                    }}
+                  >
+                    Outside semester range
+                  </span>
+                )}
               </div>
 
               {/* Horizontal circular gauge + stacked MARKED / UNMARKED bars across all screen sizes */}
@@ -648,7 +656,7 @@ export default function Dashboard() {
                       strokeLinecap="round"
                       strokeDasharray={(2 * Math.PI * 48).toFixed(1)}
                       strokeDashoffset={(
-                        2 * Math.PI * 48 * (1 - Math.min(100, todayClassesPct) / 100)
+                        2 * Math.PI * 48 * (1 - Math.min(100, overviewPct) / 100)
                       ).toFixed(1)}
                       transform="rotate(-90 58 58)"
                       style={{ transition: 'stroke-dashoffset 0.4s ease, stroke 0.25s ease' }}
@@ -666,14 +674,20 @@ export default function Dashboard() {
                   </svg>
                   <div className="absolute text-center">
                     <b className="serif tabular block text-[17px] font-bold leading-none sm:text-[20px] md:text-[24px]">
-                      {insights.isHolidayToday && todaysClasses.length === 0
+                      {overviewOutsideOnly
+                        ? '—'
+                        : insights.isHolidayToday && insights.totalExpected === 0
                         ? 'Hol'
-                        : todaysClasses.length === 0
+                        : insights.totalExpected === 0
                         ? 'Free'
-                        : `${insights.classesMarked}/${todaysClasses.length}`}
+                        : `${insights.totalDone}/${insights.totalExpected}`}
                     </b>
                     <span className="mt-0.5 block text-[10px] font-bold sm:text-[11px]" style={{ color: 'var(--muted)' }}>
-                      {todaysClasses.length === 0 ? 'today' : 'done'}
+                      {overviewOutsideOnly
+                        ? 'outside'
+                        : insights.totalExpected === 0
+                        ? 'today'
+                        : 'done'}
                     </span>
                   </div>
                 </div>
@@ -694,7 +708,9 @@ export default function Dashboard() {
                       Marked
                     </span>
                     <b className="serif tabular text-[16px] font-bold leading-none sm:text-[19px]" style={{ color: 'var(--sage-d)' }}>
-                      {insights.classesMarked}/{todaysClasses.length}
+                      {overviewOutsideOnly
+                        ? '—'
+                        : `${insights.totalDone}/${insights.totalExpected}`}
                     </b>
                   </button>
 
@@ -712,7 +728,9 @@ export default function Dashboard() {
                       Unmarked
                     </span>
                     <b className="serif tabular text-[16px] font-bold leading-none sm:text-[19px]" style={{ color: 'var(--honey-ink)' }}>
-                      {Math.max(0, todaysClasses.length - insights.classesMarked)}/{todaysClasses.length}
+                      {overviewOutsideOnly
+                        ? '—'
+                        : `${Math.max(0, insights.totalExpected - insights.totalDone)}/${insights.totalExpected}`}
                     </b>
                   </button>
                 </div>
@@ -734,7 +752,7 @@ export default function Dashboard() {
                   )}
                   <InfoButton
                     title="Today's Tasks"
-                    text="Check off today's scheduled tasks and labs, or quick-add a task right here."
+                    text="Check off today's tasks or add one here."
                     align="left"
                   />
                 </div>
@@ -897,12 +915,21 @@ export default function Dashboard() {
                 <div className="mb-1.5 flex items-center justify-between">
                   <span
                     className="text-[12px] font-extrabold uppercase tracking-wider"
-                    style={{ color: 'var(--sage-d)' }}
+                    style={{ color: todayInSemester ? 'var(--sage-d)' : 'var(--muted)' }}
                   >
-                    Today ({todaysSubjects.length})
+                    {todayInSemester ? `Today (${todaysSubjects.length})` : 'Today (—)'}
                   </span>
                 </div>
-                {todaysSubjects.length === 0 ? (
+                {!todayInSemester ? (
+                  <div className="py-3 text-center">
+                    <b className="serif block text-[18px]" style={{ color: 'var(--muted)' }}>
+                      —
+                    </b>
+                    <span className="text-[12px] font-semibold" style={{ color: 'var(--honey-ink)' }}>
+                      Outside semester range
+                    </span>
+                  </div>
+                ) : todaysSubjects.length === 0 ? (
                   <p className="py-3 text-center text-[13.5px]" style={{ color: 'var(--muted)' }}>
                     None today
                   </p>
@@ -1203,7 +1230,7 @@ export default function Dashboard() {
                         color: st.text,
                       }}
                     >
-                      {st.label}
+                      {c.isHoliday && c.state !== 'holiday' ? `Holiday · ${st.label}` : st.label}
                     </span>
                   </div>
 

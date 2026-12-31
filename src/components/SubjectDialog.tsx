@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -7,6 +7,8 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import {
+  deriveSubjectDateRanges,
+  findSubjectOutOfRangeMarkedSessions,
   generateCourseCode,
   getSubjectComponents,
   MAX_SEMESTER_NAME_LEN,
@@ -14,6 +16,7 @@ import {
   MAX_SUBJECT_NAME_LEN,
   ScheduleSlot,
   Semester,
+  Session,
   Subject,
   subjectBaseCounts,
   SubjectComponent,
@@ -28,17 +31,27 @@ interface SubjectDialogProps {
   onCreateSemester?: (name: string) => Promise<string | null>;
   editing?: Subject | null;
   existingSubjects?: Subject[];
-  onSave: (input: {
-    name: string;
-    code?: string;
-    semId?: string;
-    targetPercentage: number;
-    baseA: number;
-    baseT: number;
-    schedule: ScheduleSlot[];
-    components?: SubjectComponent[];
-    separateOnDashboard?: boolean;
-  }) => Promise<void>;
+  sessions?: Session[];
+  onSave: (
+    input: {
+      name: string;
+      code?: string;
+      semId?: string;
+      targetPercentage: number;
+      baseA: number;
+      baseT: number;
+      schedule: ScheduleSlot[];
+      components?: SubjectComponent[];
+      separateOnDashboard?: boolean;
+      startDate?: string;
+      endDate?: string;
+      classStartDate?: string;
+      classEndDate?: string;
+      labStartDate?: string;
+      labEndDate?: string;
+    },
+    options?: { deleteSessionIds?: string[] }
+  ) => Promise<void>;
 }
 
 export function SubjectDialog({
@@ -50,6 +63,7 @@ export function SubjectDialog({
   onCreateSemester,
   editing,
   existingSubjects = [],
+  sessions = [],
   onSave,
 }: SubjectDialogProps) {
   const [name, setName] = useState('');
@@ -62,24 +76,51 @@ export function SubjectDialog({
   const [baseT, setBaseT] = useState(0);
   const [components, setComponents] = useState<SubjectComponent[]>(['class']);
   const [separateOnDashboard, setSeparateOnDashboard] = useState(false);
+  const [classStartDate, setClassStartDate] = useState('');
+  const [classEndDate, setClassEndDate] = useState('');
+  const [labStartDate, setLabStartDate] = useState('');
+  const [labEndDate, setLabEndDate] = useState('');
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedSemester = useMemo(
+    () => semesters.find((s) => s.id === (semId || defaultSemId)) || null,
+    [semesters, semId, defaultSemId]
+  );
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setPendingDeleteIds(null);
     setCreatingSem(false);
     setNewSemName('');
+    const targetSem = semesters.find((s) => s.id === (editing?.semId || defaultSemId)) || null;
+    const semStart = targetSem?.startDate || '';
+    const semEnd = targetSem?.endDate || '';
     if (editing) {
       const base = subjectBaseCounts(editing);
+      const comps = getSubjectComponents(editing);
       setName(editing.name);
       setCode(editing.code || '');
       setSemId(editing.semId || '');
       setTarget(String(editing.targetPercentage ?? defaultTarget));
       setBaseA(base.baseA);
       setBaseT(base.baseT);
-      setComponents(getSubjectComponents(editing));
+      setComponents(comps);
       setSeparateOnDashboard(Boolean(editing.separateOnDashboard));
+      setClassStartDate(
+        comps.includes('class') ? editing.classStartDate || editing.startDate || semStart : semStart
+      );
+      setClassEndDate(
+        comps.includes('class') ? editing.classEndDate || editing.endDate || semEnd : semEnd
+      );
+      setLabStartDate(
+        comps.includes('lab') ? editing.labStartDate || editing.startDate || semStart : semStart
+      );
+      setLabEndDate(
+        comps.includes('lab') ? editing.labEndDate || editing.endDate || semEnd : semEnd
+      );
     } else {
       setName('');
       setCode('');
@@ -89,14 +130,40 @@ export function SubjectDialog({
       setBaseT(0);
       setComponents(['class']);
       setSeparateOnDashboard(false);
+      setClassStartDate(semStart);
+      setClassEndDate(semEnd);
+      setLabStartDate(semStart);
+      setLabEndDate(semEnd);
     }
-  }, [open, editing, defaultTarget, defaultSemId]);
+  }, [open, editing, defaultTarget, defaultSemId, semesters]);
 
   const toggleComponent = (comp: SubjectComponent) => {
     setError(null);
-    setComponents((prev) =>
-      prev.includes(comp) ? prev.filter((c) => c !== comp) : [...prev, comp]
-    );
+    setPendingDeleteIds(null);
+    const semStart = selectedSemester?.startDate || '';
+    const semEnd = selectedSemester?.endDate || '';
+    setComponents((prev) => {
+      const removing = prev.includes(comp);
+      if (removing) {
+        if (comp === 'class') {
+          setClassStartDate(semStart);
+          setClassEndDate(semEnd);
+        } else {
+          setLabStartDate(semStart);
+          setLabEndDate(semEnd);
+        }
+        return prev.filter((c) => c !== comp);
+      }
+      // Re-checking resets cleanly to the active semester window (no stale hidden dates)
+      if (comp === 'class') {
+        setClassStartDate(semStart);
+        setClassEndDate(semEnd);
+      } else {
+        setLabStartDate(semStart);
+        setLabEndDate(semEnd);
+      }
+      return [...prev, comp];
+    });
   };
 
   const handleQuickCreateSem = async () => {
@@ -151,23 +218,77 @@ export function SubjectDialog({
       return;
     }
 
+    const semStart = selectedSemester?.startDate || '';
+    const semEnd = selectedSemester?.endDate || '';
+    const hasClass = components.includes('class');
+    const hasLab = components.includes('lab');
+    const clean = (v: string) => v.trim() || undefined;
+    const csd = hasClass ? clean(classStartDate) : undefined;
+    const ced = hasClass ? clean(classEndDate) : undefined;
+    const lsd = hasLab ? clean(labStartDate) : undefined;
+    const led = hasLab ? clean(labEndDate) : undefined;
+
+    if (csd && ced && ced < csd) {
+      setError('Class end date must be on or after class start date.');
+      return;
+    }
+    if (lsd && led && led < lsd) {
+      setError('Lab end date must be on or after lab start date.');
+      return;
+    }
+    if (
+      (semStart && ((csd && csd < semStart) || (lsd && lsd < semStart))) ||
+      (semEnd && ((ced && ced > semEnd) || (led && led > semEnd)))
+    ) {
+      setError('Dates must stay within the active semester window.');
+      return;
+    }
+
+    const nextRanges = deriveSubjectDateRanges(
+      components,
+      { classStartDate: csd, classEndDate: ced, labStartDate: lsd, labEndDate: led },
+      selectedSemester
+    );
+
+    if (editing && !pendingDeleteIds) {
+      const markedOut = findSubjectOutOfRangeMarkedSessions(
+        editing.id,
+        nextRanges,
+        sessions,
+        selectedSemester
+      );
+      if (markedOut.length > 0) {
+        setPendingDeleteIds(markedOut.map((s) => s.id));
+        return;
+      }
+    }
+
     setSaving(true);
     setError(null);
     try {
-      await onSave({
-        name: trimmed.slice(0, MAX_SUBJECT_NAME_LEN),
-        code: normalizedCode || undefined,
-        semId: finalSemId,
-        targetPercentage: Math.round(parsedTarget),
-        baseA: Math.max(0, Math.floor(Number(baseA) || 0)),
-        baseT: Math.max(0, Math.floor(Number(baseT) || 0)),
-        schedule: editing?.schedule ? editing.schedule.map((s) => ({ ...s })) : [],
-        components,
-        separateOnDashboard:
-          components.includes('class') && components.includes('lab')
-            ? separateOnDashboard
-            : false,
-      });
+      await onSave(
+        {
+          name: trimmed.slice(0, MAX_SUBJECT_NAME_LEN),
+          code: normalizedCode || undefined,
+          semId: finalSemId,
+          targetPercentage: Math.round(parsedTarget),
+          baseA: Math.max(0, Math.floor(Number(baseA) || 0)),
+          baseT: Math.max(0, Math.floor(Number(baseT) || 0)),
+          schedule: editing?.schedule ? editing.schedule.map((s) => ({ ...s })) : [],
+          components,
+          separateOnDashboard:
+            components.includes('class') && components.includes('lab')
+              ? separateOnDashboard
+              : false,
+          startDate: nextRanges.startDate ?? '',
+          endDate: nextRanges.endDate ?? '',
+          classStartDate: nextRanges.classStartDate ?? '',
+          classEndDate: nextRanges.classEndDate ?? '',
+          labStartDate: nextRanges.labStartDate ?? '',
+          labEndDate: nextRanges.labEndDate ?? '',
+        },
+        { deleteSessionIds: pendingDeleteIds || undefined }
+      );
       onOpenChange(false);
     } catch {
       setError('Could not save subject. Please try again.');
@@ -188,7 +309,7 @@ export function SubjectDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-3.5">
+        <form onSubmit={handleSubmit} className="mt-3 flex min-w-0 max-w-full flex-col gap-3.5">
           {/* Semester indicator (auto-targets selected semester when adding; editable when moving an existing subject) */}
           {editing ? (
             <div className="flex flex-col gap-1.5">
@@ -237,7 +358,7 @@ export function SubjectDialog({
                 <select
                   value={semId}
                   onChange={(e) => setSemId(e.target.value)}
-                  className="sk-input px-3 py-2 text-[13px] font-semibold"
+                  className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px] font-semibold"
                   required
                 >
                   {semesters.map((s) => (
@@ -265,8 +386,8 @@ export function SubjectDialog({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_110px]">
-            <label className="flex flex-col gap-1">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_96px] gap-2.5 sm:grid-cols-[minmax(0,1fr)_110px] sm:gap-3">
+            <label className="flex min-w-0 flex-col gap-1">
               <span
                 className="text-[11px] font-bold uppercase tracking-wider"
                 style={{ color: 'var(--muted)' }}
@@ -279,11 +400,11 @@ export function SubjectDialog({
                 onChange={(e) => setName(e.target.value)}
                 maxLength={MAX_SUBJECT_NAME_LEN}
                 placeholder="Subject name"
-                className="sk-input px-3 py-2 text-[13px] font-medium"
+                className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px] font-medium"
                 required
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1">
               <span
                 className="text-[11px] font-bold uppercase tracking-wider"
                 style={{ color: 'var(--muted)' }}
@@ -296,7 +417,7 @@ export function SubjectDialog({
                 onChange={(e) => setCode(e.target.value)}
                 maxLength={MAX_SUBJECT_CODE_LEN}
                 placeholder="Auto"
-                className="sk-input px-3 py-2 text-[13px] font-semibold uppercase"
+                className="sk-input w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] font-semibold uppercase sm:px-3"
               />
             </label>
           </div>
@@ -377,43 +498,43 @@ export function SubjectDialog({
             </label>
           )}
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <label className="flex flex-col gap-1">
+          <div className="grid min-w-0 grid-cols-3 gap-2">
+            <label className="flex min-w-0 flex-col gap-1">
               <span
                 className="text-[10.5px] font-bold uppercase tracking-wider"
                 style={{ color: 'var(--muted)' }}
               >
-                Prior Attended
+                Attended
               </span>
               <input
                 type="number"
                 min={0}
                 value={baseA}
                 onChange={(e) => setBaseA(Number(e.target.value))}
-                className="sk-input tabular px-3 py-2 text-[13px] font-semibold"
+                className="sk-input tabular w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] font-semibold sm:px-3"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1">
               <span
                 className="text-[10.5px] font-bold uppercase tracking-wider"
                 style={{ color: 'var(--muted)' }}
               >
-                Prior Total
+                Total
               </span>
               <input
                 type="number"
                 min={0}
                 value={baseT}
                 onChange={(e) => setBaseT(Number(e.target.value))}
-                className="sk-input tabular px-3 py-2 text-[13px] font-semibold"
+                className="sk-input tabular w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] font-semibold sm:px-3"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1">
               <span
                 className="text-[10.5px] font-bold uppercase tracking-wider"
                 style={{ color: 'var(--muted)' }}
               >
-                Target %
+                Goal %
               </span>
               <input
                 type="number"
@@ -421,11 +542,123 @@ export function SubjectDialog({
                 max={100}
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
-                className="sk-input tabular px-3 py-2 text-[13px] font-semibold"
+                className="sk-input tabular w-full min-w-0 max-w-full px-2.5 py-2 text-[13px] font-semibold sm:px-3"
                 required
               />
             </label>
           </div>
+          <p className="-mt-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+            Only classes not logged here.
+          </p>
+
+          {/* Component-driven date windows directly from INCLUDES (Class / Lab) */}
+          {components.length > 0 && (
+            <div
+              className="flex min-w-0 flex-col gap-2 rounded-[11px] p-2.5"
+              style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border-soft)' }}
+            >
+              {components.includes('class') && (
+                <div className="grid min-w-0 grid-cols-2 gap-2">
+                  <label className="flex min-w-0 flex-col gap-1">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                      Class Start
+                    </span>
+                    <input
+                      type="date"
+                      value={classStartDate}
+                      min={selectedSemester?.startDate || undefined}
+                      max={classEndDate || selectedSemester?.endDate || undefined}
+                      onChange={(e) => {
+                        setClassStartDate(e.target.value);
+                        setPendingDeleteIds(null);
+                        setError(null);
+                      }}
+                      className="sk-input w-full min-w-0 max-w-full px-2 py-1.5 text-[12px] sm:px-2.5"
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                      Class End
+                    </span>
+                    <input
+                      type="date"
+                      value={classEndDate}
+                      min={classStartDate || selectedSemester?.startDate || undefined}
+                      max={selectedSemester?.endDate || undefined}
+                      onChange={(e) => {
+                        setClassEndDate(e.target.value);
+                        setPendingDeleteIds(null);
+                        setError(null);
+                      }}
+                      className="sk-input w-full min-w-0 max-w-full px-2 py-1.5 text-[12px] sm:px-2.5"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {components.includes('lab') && (
+                <div
+                  className="grid min-w-0 grid-cols-2 gap-2"
+                  style={
+                    components.includes('class')
+                      ? { borderTop: '1px dashed var(--border-soft)', paddingTop: 8 }
+                      : undefined
+                  }
+                >
+                  <label className="flex min-w-0 flex-col gap-1">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                      Lab Start
+                    </span>
+                    <input
+                      type="date"
+                      value={labStartDate}
+                      min={selectedSemester?.startDate || undefined}
+                      max={labEndDate || selectedSemester?.endDate || undefined}
+                      onChange={(e) => {
+                        setLabStartDate(e.target.value);
+                        setPendingDeleteIds(null);
+                        setError(null);
+                      }}
+                      className="sk-input w-full min-w-0 max-w-full px-2 py-1.5 text-[12px] sm:px-2.5"
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                      Lab End
+                    </span>
+                    <input
+                      type="date"
+                      value={labEndDate}
+                      min={labStartDate || selectedSemester?.startDate || undefined}
+                      max={selectedSemester?.endDate || undefined}
+                      onChange={(e) => {
+                        setLabEndDate(e.target.value);
+                        setPendingDeleteIds(null);
+                        setError(null);
+                      }}
+                      className="sk-input w-full min-w-0 max-w-full px-2 py-1.5 text-[12px] sm:px-2.5"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          {pendingDeleteIds && pendingDeleteIds.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-[10px] px-3 py-2.5 text-[12px] font-medium"
+              style={{
+                background: 'var(--terra-bg)',
+                color: 'var(--ink)',
+                border: '1.5px solid var(--terra)',
+              }}
+            >
+              This removes <b>{pendingDeleteIds.length}</b> marked{' '}
+              {pendingDeleteIds.length === 1 ? 'record' : 'records'} outside the new range.
+              Unlogged classes will simply stop appearing. <b>Tasks stay safe.</b>
+            </div>
+          )}
 
           {error && (
             <p
@@ -447,9 +680,20 @@ export function SubjectDialog({
             <button
               type="submit"
               disabled={saving}
-              className="sk-btn sk-btn-sage px-4 py-2 text-[12.5px]"
+              className="sk-btn px-4 py-2 text-[12.5px]"
+              style={
+                pendingDeleteIds && pendingDeleteIds.length > 0
+                  ? { background: 'var(--terra)', color: '#fff' }
+                  : { background: 'var(--sage-bg)', color: 'var(--sage-d)' }
+              }
             >
-              {saving ? 'Saving…' : editing ? 'Save Changes' : 'Create Subject'}
+              {saving
+                ? 'Saving…'
+                : pendingDeleteIds && pendingDeleteIds.length > 0
+                ? 'Confirm & Save'
+                : editing
+                ? 'Save Changes'
+                : 'Create Subject'}
             </button>
           </div>
         </form>

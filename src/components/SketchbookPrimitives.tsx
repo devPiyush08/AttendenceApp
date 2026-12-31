@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
 import { SessionStatus, formatPct, statusColor } from '../lib/sketchbook';
 
@@ -258,7 +259,10 @@ export function PlainMathLine({
   }
   const skip = Math.max(0, Math.floor(attended / tFrac - total + 1e-9));
   if (skip === 0) {
-    return <span className="warn">Right at {formatPct(target)}% · can’t skip</span>;
+    if (Math.abs(pct - target) < 1e-9) {
+      return <span className="warn">Right at {formatPct(target)}% · can’t skip</span>;
+    }
+    return <span className="warn">On track · can’t skip next</span>;
   }
   return (
     <span className="up">
@@ -270,36 +274,74 @@ export function PlainMathLine({
 export function InfoButton({
   title,
   text,
-  align = 'right',
 }: {
   title?: string;
   text: string;
   align?: 'left' | 'right';
 }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+
+  const updatePosition = useCallback(() => {
+    const btn = btnRef.current;
+    if (!btn) return;
+    const triggerRect = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 12;
+    const width = Math.min(245, vw - margin * 2);
+    const left = Math.max(margin, Math.min(triggerRect.left, vw - width - margin));
+    const popHeight = popRef.current?.offsetHeight || 72;
+    let top = triggerRect.bottom + 8;
+    if (top + popHeight > vh - margin) {
+      top = Math.max(margin, triggerRect.top - popHeight - 8);
+    }
+    setCoords({ top, left, width });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setCoords(null);
+      return;
+    }
+    updatePosition();
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    let rafId = 0;
+    const scheduleUpdate = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(updatePosition);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target)) return;
+      if (popRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', scheduleUpdate);
+    window.addEventListener('scroll', scheduleUpdate, true);
     return () => {
-      document.removeEventListener('mousedown', onDown);
+      if (rafId) cancelAnimationFrame(rafId);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('scroll', scheduleUpdate, true);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   return (
-    <span ref={wrapRef} className="relative inline-flex items-center align-middle">
+    <span className="relative inline-flex items-center align-middle">
       <button
+        ref={btnRef}
         type="button"
         onClick={(e) => {
           e.stopPropagation();
@@ -317,28 +359,39 @@ export function InfoButton({
         <Info className="h-[11px] w-[11px]" strokeWidth={2.6} />
       </button>
 
-      {open && (
-        <span
-          role="dialog"
-          onClick={(e) => e.stopPropagation()}
-          className={`absolute top-6 z-40 w-[235px] rounded-[11px] p-2.5 text-left text-[11.5px] font-normal leading-relaxed ${
-            align === 'left' ? 'left-0' : 'right-0'
-          }`}
-          style={{
-            background: 'var(--surface)',
-            color: 'var(--ink)',
-            border: '1.8px solid var(--border)',
-            boxShadow: 'var(--shadow)',
-          }}
-        >
-          {title && (
-            <strong className="mb-0.5 block text-[11.5px] font-bold" style={{ color: 'var(--ink)' }}>
-              {title}
-            </strong>
-          )}
-          <span style={{ color: 'var(--muted)' }}>{text}</span>
-        </span>
-      )}
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popRef}
+            role="dialog"
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-[100] whitespace-normal break-words rounded-[11px] p-2.5 text-left text-[11.5px] font-normal leading-relaxed"
+            style={{
+              top: coords ? `${coords.top}px` : '-9999px',
+              left: coords ? `${coords.left}px` : '-9999px',
+              width: coords ? `${coords.width}px` : 'min(245px, calc(100vw - 24px))',
+              visibility: coords ? 'visible' : 'hidden',
+              background: 'var(--surface)',
+              color: 'var(--ink)',
+              border: '1.8px solid var(--border)',
+              boxShadow: 'var(--shadow)',
+            }}
+          >
+            {title && (
+              <strong
+                className="mb-0.5 block text-[11.5px] font-bold"
+                style={{ color: 'var(--ink)' }}
+              >
+                {title}
+              </strong>
+            )}
+            <span className="block whitespace-normal break-words" style={{ color: 'var(--muted)' }}>
+              {text}
+            </span>
+          </div>,
+          document.body
+        )}
     </span>
   );
 }

@@ -27,12 +27,12 @@ describe('detectConflicts', () => {
       { id: 'g', day: 1, startTime: '09:00', endTime: '10:00' }, // different day
     ]);
 
-    expect(map.get('a')).toBe('C1');
-    expect(map.get('b')).toBe('C1');
-    expect(map.get('c')).toBe('C1');
+    expect(map.get('a')).toBe('Conflict 1');
+    expect(map.get('b')).toBe('Conflict 1');
+    expect(map.get('c')).toBe('Conflict 1');
     expect(map.has('d')).toBe(false);
-    expect(map.get('e')).toBe('C2');
-    expect(map.get('f')).toBe('C2');
+    expect(map.get('e')).toBe('Conflict 2');
+    expect(map.get('f')).toBe('Conflict 2');
     expect(map.has('g')).toBe(false);
   });
 });

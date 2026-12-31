@@ -8,6 +8,7 @@ import {
 } from '../components/SketchbookPrimitives';
 import { SubjectDialog } from '../components/SubjectDialog';
 import { SessionDialog } from '../components/SessionDialog';
+import { detectConflicts } from '../lib/conflictDetection';
 import {
   Dialog,
   DialogContent,
@@ -18,19 +19,28 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useSketchbookData } from '../contexts/SketchbookDataContext';
 import {
+  buildRegularSessionKey,
   canSkip,
   computeSubjectStatsByComponent,
   DAYS,
   formatPct,
   formatShortDate,
+  formatShortDateRange,
   formatTime12h,
   getSubjectComponents,
   needMore,
+  ProjectedSession,
+  projectSessionsForDateRange,
+  resolveSubjectComponentWindow,
   Session,
   SessionStatus,
   statusTextColor,
+  SubjectComponent,
   subjectHasBothComponents,
+  toIsoDate,
 } from '../lib/sketchbook';
+
+const HISTORY_PAGE_SIZE = 12;
 
 export default function SubjectDetail() {
   const { id } = useParams<{ id: string }>();
@@ -40,6 +50,7 @@ export default function SubjectDetail() {
     from?: string;
     returnTo?: string;
     returnLabel?: string;
+    initialTab?: 'class' | 'lab' | 'combined';
   } | null;
   const safeReturnTo =
     typeof locState?.returnTo === 'string' && locState.returnTo.startsWith('/')
@@ -56,15 +67,20 @@ export default function SubjectDetail() {
   const {
     activeSemesters,
     activeSemId,
+    activeSemester,
     subjects,
     sessions,
+    calItems,
     dataLoading,
     createSemester,
     updateSubject,
     deleteSubject,
+    markRegularSession,
     addExtraSession,
     updateSession,
     deleteSession,
+    skipRegularSessionOnDate,
+    removeSlotFromSubject,
   } = useSketchbookData();
 
   // Keep all hooks unconditionally at the top of the component
@@ -74,54 +90,115 @@ export default function SubjectDetail() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [sessionDialogOpen, setSessionDialogOpen] = useState(false);
   const [editingSession, setEditingSession] = useState<Session | null>(null);
+  const [editingSlotDefaults, setEditingSlotDefaults] = useState<{
+    date: string;
+    timeSlot: string;
+    endTime?: string;
+    room?: string;
+    component: SubjectComponent;
+  } | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'U' | 'P' | 'A' | 'C'>('all');
-  const [componentTab, setComponentTab] = useState<'class' | 'lab' | 'combined'>('combined');
+  const [componentTab, setComponentTab] = useState<'class' | 'lab' | 'combined'>(
+    locState?.initialTab === 'class' || locState?.initialTab === 'lab'
+      ? locState.initialTab
+      : 'combined'
+  );
+  const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
+  const [deleteTarget, setDeleteTarget] = useState<ProjectedSession | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const todayIso = toIsoDate(new Date());
   const subject = useMemo(() => subjects.find((s) => s.id === id) ?? null, [subjects, id]);
   const hasBothComponents = subjectHasBothComponents(subject, sessions);
   const activeComponentTab = hasBothComponents ? componentTab : 'combined';
 
-  const subjectSessions = useMemo(
-    () =>
-      sessions
-        .filter(
-          (s) =>
-            s.subjectId === id &&
-            (activeComponentTab === 'combined' || (s.component || 'class') === activeComponentTab)
-        )
-        .sort((a, b) =>
-          a.date === b.date
-            ? b.timeSlot.localeCompare(a.timeSlot)
-            : b.date.localeCompare(a.date)
-        ),
-    [sessions, id, activeComponentTab]
-  );
+  const subjectSessions = useMemo<ProjectedSession[]>(() => {
+    if (!subject) return [];
+    const projected = projectSessionsForDateRange([subject], sessions, {
+      semester: activeSemester,
+      calItems,
+      todayIso,
+    });
+    return projected.filter(
+      (s) =>
+        activeComponentTab === 'combined' || (s.component || 'class') === activeComponentTab
+    );
+  }, [subject, sessions, activeSemester, calItems, todayIso, activeComponentTab]);
 
   const filterCounts = useMemo(() => {
     let u = 0;
     let p = 0;
     let a = 0;
     let c = 0;
+    let persisted = 0;
     for (const s of subjectSessions) {
+      if (!s.isVirtual) persisted++;
       if (s.status === 'P') p++;
       else if (s.status === 'A') a++;
       else if (s.status === 'C') c++;
       else u++;
     }
-    return { all: subjectSessions.length, U: u, P: p, A: a, C: c };
+    return { all: subjectSessions.length, U: u, P: p, A: a, C: c, persisted };
   }, [subjectSessions]);
 
-  const groupedSessions = useMemo(() => {
-    const filtered = subjectSessions.filter((s) => {
-      if (historyFilter === 'all') return true;
-      return s.status === historyFilter;
+  const filteredSessions = useMemo(
+    () =>
+      subjectSessions.filter((s) => {
+        if (historyFilter === 'all') return true;
+        return s.status === historyFilter;
+      }),
+    [subjectSessions, historyFilter]
+  );
+
+  const visibleSessions = useMemo(
+    () => filteredSessions.slice(0, visibleCount),
+    [filteredSessions, visibleCount]
+  );
+
+  const remainingSessions = Math.max(0, filteredSessions.length - visibleSessions.length);
+
+  const clashBySessionId = useMemo(() => {
+    if (!subject || visibleSessions.length === 0) return new Map<string, string>();
+    const visibleDates = visibleSessions.map((s) => s.date);
+    const minDate = visibleDates.reduce((a, b) => (a < b ? a : b));
+    const maxDate = visibleDates.reduce((a, b) => (a > b ? a : b));
+    const allProjected = projectSessionsForDateRange(subjects, sessions, {
+      semester: activeSemester,
+      calItems,
+      startDate: minDate,
+      endDate: maxDate,
+      todayIso,
     });
+    const byDate = new Map<string, ProjectedSession[]>();
+    for (const s of allProjected) {
+      const list = byDate.get(s.date) ?? [];
+      list.push(s);
+      byDate.set(s.date, list);
+    }
+    const result = new Map<string, string>();
+    for (const items of byDate.values()) {
+      if (items.length < 2) continue;
+      const map = detectConflicts(
+        items.map((item) => ({
+          id: item.id,
+          day: item.day,
+          startTime: item.timeSlot,
+          endTime: item.endTime,
+        }))
+      );
+      for (const [key, badge] of map.entries()) {
+        result.set(key, badge);
+      }
+    }
+    return result;
+  }, [subject, visibleSessions, subjects, sessions, activeSemester, calItems, todayIso]);
+
+  const groupedSessions = useMemo(() => {
     const map = new Map<
       string,
-      { key: string; label: string; items: Session[]; p: number; a: number; c: number }
+      { key: string; label: string; items: ProjectedSession[]; p: number; a: number; c: number }
     >();
-    for (const sess of filtered) {
+    for (const sess of visibleSessions) {
       const key = sess.date.slice(0, 7);
       let group = map.get(key);
       if (!group) {
@@ -143,14 +220,27 @@ export default function SubjectDetail() {
       else if (sess.status === 'C') group.c++;
     }
     return Array.from(map.values());
-  }, [subjectSessions, historyFilter]);
+  }, [visibleSessions]);
+
+  const activeRangeLabel = useMemo(() => {
+    if (!subject) return '';
+    return formatShortDateRange(
+      resolveSubjectComponentWindow(subject, activeComponentTab, activeSemester)
+    );
+  }, [subject, activeComponentTab, activeSemester]);
 
   const stats = useMemo(
     () =>
       subject
-        ? computeSubjectStatsByComponent(subject, sessions, activeComponentTab)
+        ? computeSubjectStatsByComponent(
+            subject,
+            sessions,
+            activeComponentTab,
+            todayIso,
+            activeSemester
+          )
         : null,
-    [subject, sessions, activeComponentTab]
+    [subject, sessions, activeComponentTab, todayIso, activeSemester]
   );
 
   const simResult = useMemo(() => {
@@ -211,12 +301,22 @@ export default function SubjectDetail() {
 
   const handleInlineStatus = async (
     e: React.MouseEvent<HTMLButtonElement>,
-    sess: Session,
+    sess: ProjectedSession,
     next: SessionStatus
   ) => {
     const nextStatus: SessionStatus = sess.status === next ? 'U' : next;
     if (nextStatus === 'P') spawnSparkles(e.currentTarget);
-    await updateSession(sess.id, { status: nextStatus });
+    if (sess.isVirtual) {
+      await markRegularSession({
+        subjectId: sess.subjectId,
+        date: sess.date,
+        timeSlot: sess.slotStartTime || sess.timeSlot,
+        status: nextStatus,
+        component: sess.component,
+      });
+    } else {
+      await updateSession(sess.id, { status: nextStatus });
+    }
   };
 
   return (
@@ -243,6 +343,16 @@ export default function SubjectDetail() {
           <p className="tabular mt-0.5 text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>
             {subject.code ? `${subject.code} · ` : ''}Target {stats.target}% · {stats.attended}/{stats.total} counted
           </p>
+          {activeRangeLabel && (
+            <p className="tabular mt-0.5 text-[11px] font-bold" style={{ color: 'var(--honey-ink)' }}>
+              {activeComponentTab === 'class'
+                ? 'Class: '
+                : activeComponentTab === 'lab'
+                ? 'Lab: '
+                : ''}
+              {activeRangeLabel}
+            </p>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -303,7 +413,10 @@ export default function SubjectDetail() {
                 <button
                   key={opt.key}
                   type="button"
-                  onClick={() => setComponentTab(opt.key)}
+                  onClick={() => {
+                    setComponentTab(opt.key);
+                    setVisibleCount(HISTORY_PAGE_SIZE);
+                  }}
                   className="relative z-10 cursor-pointer rounded-[9px] border-0 bg-transparent py-2 text-[12.5px] font-bold transition-colors active:translate-y-[1px]"
                   style={{
                     color: componentTab === opt.key ? 'var(--ink)' : 'var(--muted)',
@@ -392,7 +505,12 @@ export default function SubjectDetail() {
                 />
               </div>
               <p className="tabular mt-1 text-[12px]" style={{ color: 'var(--muted)' }}>
-                Cancelled: <b>{stats.cancelled}</b> · Logged: <b>{subjectSessions.length}</b>
+                Cancelled: <b>{stats.cancelled}</b>
+                {filterCounts.U > 0 ? (
+                  <>
+                    {' '}· Pending: <b>{filterCounts.U}</b>
+                  </>
+                ) : null}
               </p>
               <p className="tabular mt-0.5 text-[11.5px]" style={{ color: 'var(--muted)' }}>
                 Prior baseline: {stats.baseA}/{stats.baseT}
@@ -475,7 +593,9 @@ export default function SubjectDetail() {
                   : simResult.safe
                   ? simResult.skip > 0
                     ? `Safe! You can still skip ${simResult.skip} more.`
-                    : `Right at your ${stats.target}% goal.`
+                    : Math.abs(simResult.nextPct - stats.target) < 1e-9
+                    ? `Right at your ${stats.target}% goal.`
+                    : `Above your ${stats.target}% goal · missing 1 drops below ${stats.target}%.`
                   : !Number.isFinite(simResult.need)
                   ? 'Unreachable at 100% target.'
                   : `Below goal — need ${simResult.need} straight classes.`}
@@ -508,6 +628,7 @@ export default function SubjectDetail() {
               type="button"
               onClick={() => {
                 setEditingSession(null);
+                setEditingSlotDefaults(null);
                 setSessionDialogOpen(true);
               }}
               className="sk-btn sk-btn-sage inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-1.5 text-[12px] active:translate-y-[1px]"
@@ -538,7 +659,10 @@ export default function SubjectDetail() {
                     <button
                       key={chip.key}
                       type="button"
-                      onClick={() => setHistoryFilter(chip.key)}
+                      onClick={() => {
+                        setHistoryFilter(chip.key);
+                        setVisibleCount(HISTORY_PAGE_SIZE);
+                      }}
                       className="cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition-all"
                       style={{
                         background: active ? 'var(--ink)' : 'var(--surface-2)',
@@ -605,6 +729,15 @@ export default function SubjectDetail() {
                                     : formatTime12h(sess.timeSlot)}
                                   {displayRoom ? ` · ${displayRoom}` : ''}
                                 </span>
+                                {clashBySessionId.get(sess.id) && (
+                                  <span
+                                    className="sk-mini-tag sk-mini-A tabular"
+                                    title={`Time conflict ${clashBySessionId.get(sess.id)}`}
+                                    aria-label={`Clash ${clashBySessionId.get(sess.id)}`}
+                                  >
+                                    {clashBySessionId.get(sess.id)}
+                                  </span>
+                                )}
                                 {sess.type === 'extra' && (
                                   <span
                                     className="rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase"
@@ -613,7 +746,7 @@ export default function SubjectDetail() {
                                     Extra
                                   </span>
                                 )}
-                                {hasBothComponents && (
+                                {(hasBothComponents || sess.component === 'lab') && (
                                   <span
                                     className={`sk-sticker-hang ${
                                       sess.component === 'lab'
@@ -633,7 +766,7 @@ export default function SubjectDetail() {
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex shrink-0 flex-nowrap items-center gap-1">
                               {(['P', 'A', 'C'] as SessionStatus[]).map((st) => {
                                 const hasStatus = sess.status === 'P' || sess.status === 'A' || sess.status === 'C';
                                 const isActive = sess.status === st;
@@ -642,12 +775,12 @@ export default function SubjectDetail() {
                                     key={st}
                                     type="button"
                                     onClick={(e) => handleInlineStatus(e, sess, st)}
-                                    className={`sk-btn h-7 w-7 text-[11px] transition-opacity ${
+                                    className={`sk-btn h-7 w-7 shrink-0 text-[11px] transition-opacity ${
                                       st === 'P' ? 'sk-btn-p' : st === 'A' ? 'sk-btn-a' : 'sk-btn-c'
                                     } ${isActive ? 'sk-btn-active' : hasStatus ? 'opacity-40 hover:opacity-100' : ''}`}
                                     title={
                                       isActive
-                                        ? 'Click again to clear'
+                                        ? 'Click again to reset to Pending'
                                         : st === 'P'
                                         ? 'Present'
                                         : st === 'A'
@@ -662,19 +795,41 @@ export default function SubjectDetail() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setEditingSession(sess);
+                                  if (sess.isVirtual) {
+                                    setEditingSession(null);
+                                    setEditingSlotDefaults({
+                                      date: sess.date,
+                                      timeSlot: sess.slotStartTime || sess.timeSlot,
+                                      endTime: displayEndTime,
+                                      room: displayRoom,
+                                      component: sess.component || 'class',
+                                    });
+                                  } else {
+                                    setEditingSlotDefaults(null);
+                                    setEditingSession(sess);
+                                  }
                                   setSessionDialogOpen(true);
                                 }}
                                 aria-label="Edit session"
-                                className="sk-btn grid h-7 w-7 place-items-center"
+                                className="sk-btn grid h-7 w-7 shrink-0 place-items-center"
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
-                                onClick={() => deleteSession(sess.id)}
-                                aria-label="Delete session"
-                                className="sk-btn grid h-7 w-7 place-items-center"
+                                onClick={() => {
+                                  if (sess.type !== 'regular') {
+                                    deleteSession(sess.id);
+                                  } else {
+                                    setDeleteTarget(sess);
+                                  }
+                                }}
+                                aria-label={
+                                  sess.type !== 'regular'
+                                    ? 'Delete extra session'
+                                    : 'Remove regular session'
+                                }
+                                className="sk-btn grid h-7 w-7 shrink-0 place-items-center"
                                 style={{ color: 'var(--terra)' }}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -686,6 +841,33 @@ export default function SubjectDetail() {
                       </div>
                     </div>
                   ))}
+
+                  {(remainingSessions > 0 || visibleCount > HISTORY_PAGE_SIZE) && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      {remainingSessions > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleCount((prev) => prev + HISTORY_PAGE_SIZE)
+                          }
+                          className="sk-btn px-4 py-1.5 text-[12px]"
+                          style={{ background: 'var(--surface-2)' }}
+                        >
+                          Show more ({remainingSessions} left)
+                        </button>
+                      )}
+                      {visibleCount > HISTORY_PAGE_SIZE && (
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount(HISTORY_PAGE_SIZE)}
+                          className="sk-btn px-4 py-1.5 text-[12px]"
+                          style={{ background: 'var(--surface)', color: 'var(--muted)' }}
+                        >
+                          Show less
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -700,22 +882,38 @@ export default function SubjectDetail() {
         semesters={activeSemesters}
         defaultSemId={subject.semId || activeSemId}
         existingSubjects={subjects}
+        sessions={sessions}
         onCreateSemester={createSemester}
         editing={subject}
-        onSave={async (input) => {
-          await updateSubject(subject.id, input);
+        onSave={async (input, options) => {
+          await updateSubject(subject.id, input, options);
         }}
       />
 
       <SessionDialog
         open={sessionDialogOpen}
-        onOpenChange={setSessionDialogOpen}
+        mode={editingSession || editingSlotDefaults ? 'edit' : 'add'}
+        onOpenChange={(open) => {
+          setSessionDialogOpen(open);
+          if (!open) {
+            setEditingSession(null);
+            setEditingSlotDefaults(null);
+          }
+        }}
         subjects={subjects}
+        sessions={sessions}
         defaultSubjectId={subject.id}
+        defaultDate={editingSlotDefaults?.date}
+        defaultTimeSlot={editingSlotDefaults?.timeSlot}
+        defaultEndTime={editingSlotDefaults?.endTime}
+        defaultRoom={editingSlotDefaults?.room}
         defaultType="regular"
-        defaultComponent={activeComponentTab === 'lab' ? 'lab' : 'class'}
+        defaultComponent={
+          editingSlotDefaults?.component || (activeComponentTab === 'lab' ? 'lab' : 'class')
+        }
         defaultStatus="U"
         editing={editingSession}
+        semester={activeSemester}
         onSave={async (input) => {
           if (input.sessionId) {
             await updateSession(input.sessionId, {
@@ -730,13 +928,21 @@ export default function SubjectDetail() {
               note: input.note,
             });
           } else {
+            const overrideId = editingSlotDefaults
+              ? buildRegularSessionKey(
+                  input.subjectId,
+                  input.date,
+                  input.originalTimeSlot || input.timeSlot
+                )
+              : undefined;
             await addExtraSession({
+              id: overrideId,
               subjectId: input.subjectId,
               date: input.date,
               timeSlot: input.timeSlot,
               endTime: input.endTime,
               room: input.room,
-              type: input.type,
+              type: editingSlotDefaults ? 'regular' : input.type,
               component: input.component,
               status: input.status,
               notify: input.notify,
@@ -745,6 +951,65 @@ export default function SubjectDetail() {
           }
         }}
       />
+
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent centeredOnMobile className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle>Remove {subject.name}?</DialogTitle>
+            <DialogDescription>
+              {deleteTarget
+                ? `Choose whether to skip this class on ${DAYS[deleteTarget.day]}, ${formatShortDate(deleteTarget.date)} only or remove it from your weekly timetable.`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-3 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!deleteTarget) return;
+                const t = deleteTarget;
+                setDeleteTarget(null);
+                await skipRegularSessionOnDate({
+                  subjectId: t.subjectId,
+                  date: t.date,
+                  timeSlot: t.slotStartTime || t.timeSlot,
+                  component: t.component,
+                  existingSessionId: t.isVirtual ? undefined : t.id,
+                });
+              }}
+              className="sk-btn w-full py-2.5 text-[12.5px]"
+              style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
+            >
+              Remove only for this date
+            </button>
+            {deleteTarget && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const t = deleteTarget;
+                  setDeleteTarget(null);
+                  await removeSlotFromSubject(
+                    t.subjectId,
+                    t.day,
+                    t.slotStartTime || t.timeSlot
+                  );
+                }}
+                className="sk-btn w-full py-2.5 text-[12.5px] text-white"
+                style={{ background: 'var(--terra)' }}
+              >
+                Remove from weekly timetable
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="sk-btn w-full py-2 text-[12.5px]"
+            >
+              Cancel
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <DialogContent className="sm:max-w-[380px]">

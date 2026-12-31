@@ -12,18 +12,28 @@ interface SemesterGateCardProps {
 
 export function SemesterGateCard({ onCreateSemester }: SemesterGateCardProps) {
   const [name, setName] = useState('');
+  const [startDate, setStartDate] = useState(() => toIsoDate(new Date()));
+  const [endDate, setEndDate] = useState(() => addMonthsSafe(toIsoDate(new Date()), 6));
+  const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
+    const finalStart = startDate.trim();
+    const finalEnd =
+      finalStart && !endDate.trim() ? addMonthsSafe(finalStart, 6) : endDate.trim();
+    if (finalStart && finalEnd && finalEnd < finalStart) {
+      setError('End date must be on or after the start date.');
+      return;
+    }
+    setError(null);
     setCreating(true);
     try {
-      const today = toIsoDate(new Date());
       await onCreateSemester(trimmed, {
-        startDate: today,
-        endDate: addMonthsSafe(today, 6),
+        startDate: finalStart || undefined,
+        endDate: finalEnd || undefined,
       });
       setName('');
     } finally {
@@ -53,25 +63,74 @@ export function SemesterGateCard({ onCreateSemester }: SemesterGateCardProps) {
         className="mx-auto mt-2 max-w-[360px] text-[13px] leading-relaxed"
         style={{ color: 'var(--muted)' }}
       >
-        Your notebook starts completely blank. Add a semester first—then you can create subjects, log classes, and plan your calendar inside it.
+        Create your first semester to start tracking classes and tasks.
       </p>
 
-      <form onSubmit={handleSubmit} className="mx-auto mt-6 flex max-w-[360px] flex-col gap-2.5 sm:flex-row">
+      <form onSubmit={handleSubmit} className="mx-auto mt-6 flex max-w-[380px] flex-col gap-3 text-left">
         <input
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={MAX_SEMESTER_NAME_LEN}
           placeholder="Semester name (e.g. Sem 1)"
-          className="sk-input flex-1 px-3.5 py-2.5 text-[13.5px] font-medium"
+          className="sk-input w-full px-3.5 py-2.5 text-[13.5px] font-medium"
           required
         />
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="flex min-w-0 flex-col gap-1">
+            <span
+              className="text-[11px] font-bold uppercase tracking-wider"
+              style={{ color: 'var(--muted)' }}
+            >
+              Start Date
+            </span>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setError(null);
+              }}
+              className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px]"
+            />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1">
+            <span
+              className="text-[11px] font-bold uppercase tracking-wider"
+              style={{ color: 'var(--muted)' }}
+            >
+              End Date
+            </span>
+            <input
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                setError(null);
+              }}
+              className="sk-input w-full min-w-0 max-w-full px-3 py-2 text-[13px]"
+            />
+          </label>
+        </div>
+
+        {error && (
+          <p
+            role="alert"
+            className="rounded-[10px] px-3 py-2 text-[12px] font-semibold"
+            style={{ background: 'var(--terra-bg)', color: 'var(--terra)' }}
+          >
+            {error}
+          </p>
+        )}
+
         <button
           type="submit"
           disabled={creating || !name.trim()}
-          className="sk-btn sk-btn-sage shrink-0 px-5 py-2.5 text-[13.5px]"
+          className="sk-btn sk-btn-sage w-full px-5 py-2.5 text-[13.5px]"
         >
-          {creating ? 'Creating…' : 'Create'}
+          {creating ? 'Creating…' : 'Create Semester'}
         </button>
       </form>
     </div>
